@@ -6,6 +6,7 @@ import { rm } from 'node:fs/promises';
 import { TMP_ROOT } from './helpers.mjs';
 import * as units from './units.test.mjs';
 import * as catalog from './catalog.test.mjs';
+import * as rules from './rules.test.mjs';
 import * as store from './store.test.mjs';
 import * as routes from './routes.test.mjs';
 import * as review from './review.test.mjs';
@@ -16,6 +17,7 @@ import * as p3 from './p3.test.mjs';
 const SUITES = [
 	['units', units],
 	['catalog', catalog],
+	['rules', rules],
 	['store', store],
 	['routes', routes],
 	['review', review],
