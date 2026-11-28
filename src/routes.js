@@ -4,6 +4,7 @@
  */
 import { appendFile, readFile } from 'node:fs/promises';
 import { toCsv, toJson, fileName } from './export.js';
+import { redactText } from './evidence.js';
 import { computeDiff } from './diff.js';
 import { splitRoute } from './store.js';
 import { replayOf, systemPromptFor } from './review.js';
@@ -158,7 +159,8 @@ export function createProbe(file) {
 				userAgent: headers['user-agent'] ?? null,
 				report: extra.report,
 			});
-			void appendFile(file, line + '\n').catch(() => undefined);
+			// Names only, but a referer is a full URL and one can carry `?token=…`: redact the line.
+			void appendFile(file, redactText(line) + '\n').catch(() => undefined);
 		} catch {
 			// Forensics is never allowed to be a failure mode of the API.
 		}

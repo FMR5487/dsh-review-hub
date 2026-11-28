@@ -10,7 +10,14 @@
  */
 
 const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|authorization|cookie|credential)/i;
-const INLINE_SECRETS = [/sk-[A-Za-z0-9]{8,}/g, /Bearer\s+\S+/gi];
+//
+// ONE rule set for the whole plugin. This used to be two: context.js (what the reviewer is
+// sent) recognised eight credential shapes while this file (what the ledger stores and what an
+// export carries) recognised two. The same secret was therefore masked in the prompt and
+// written in plain text to disk — the worst possible split, because the copy that survives is
+// the one nobody was looking at (2026-11-29).
+import { SECRET_PATTERNS } from './context.js';
+const INLINE_SECRETS = SECRET_PATTERNS;
 const REDACTED = '[redacted]';
 const MAX_DEPTH = 4;
 export const SUMMARY_MAX_CHARS = 240;

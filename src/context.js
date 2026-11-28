@@ -28,7 +28,7 @@ export const MAX_TOKENS = 8000;
 export const MAX_TURNS = 10;
 
 /** L1: shapes that are a credential wherever they appear. */
-const SECRET_PATTERNS = [
+export const SECRET_PATTERNS = [
 	/\bsk-[A-Za-z0-9_-]{8,}/g,
 	/\bghp_[A-Za-z0-9]{20,}/g,
 	/\bxox[baprs]-[A-Za-z0-9-]{10,}/g,
@@ -37,6 +37,19 @@ const SECRET_PATTERNS = [
 	/\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi,
 	/[?&#](?:access_token|api_key|apikey|secret|password|token)=[^&\s"']+/gi,
 	/\b(?:password|passwd|secret|api[-_]?key)\s*[:=]\s*["']?[^\s"',}]{4,}/gi,
+	// Basic auth carries the credential base64-encoded after the scheme word.
+	/\bBasic\s+[A-Za-z0-9+/=]{8,}/g,
+	// A password given as a flag: `--password x`, `-a mypass`, `--token=abc`.
+	/(?:--?password|--?passwd|--?token|--?api-key|--?secret|--?auth)(?:=|\s+)["']?[^\s"',}]{3,}/gi,
+	// `-a <secret>` for redis-cli and friends: too generic to guess alone, so it is anchored
+	// to the two clients that take it that way.
+	/\b(?:redis-cli|mysql|mongosh)\b[^\n]*\s-[ap]\s+["']?[^\s"',}]{3,}/gi,
+	// user:password inside a URL.
+	/[a-z][a-z0-9+.-]*:\/\/[^\s\/@:]+:[^\s\/@]+@/gi,
+	// ALL_CAPS names that end in a credential word, assigned a value: `SECRET_TOKEN=abc`.
+	/\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY)[A-Z0-9_]*\s*=\s*["']?[^\s"',}]{3,}/g,
+	// A bare `token=…` / `secret=…` assignment.
+	/\b(?:token|secret|password|passwd)\s*=\s*["']?[^\s"',}]{4,}/gi,
 ];
 
 /** L2: a message carrying one of these is replaced whole — half a secret still names it. */

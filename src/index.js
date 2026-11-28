@@ -25,7 +25,7 @@ import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES } from './builtinRules.js';
 import { createRuleTexts, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
 import { classifyAgent, clampByAgent } from './agentPolicy.js';
-import { argumentKeysOf, evidenceFor, eventsOf, parseEscalation, toolBriefOf } from './evidence.js';
+import { argumentKeysOf, evidenceFor, eventsOf, parseEscalation, redactText, toolBriefOf } from './evidence.js';
 import { contextFor } from './context.js';
 import { environmentOf, workingDirectoryOf } from './env.js';
 import { createReviewer } from './review.js';
@@ -1068,7 +1068,9 @@ export function apply(ctx, rawConfig = {}) {
 		version: readVersion(),
 		noteAnswer: (info) => {
 			if (store.settingsSnapshot().debugReview !== true) return;
-			void appendFile(join(store.root, 'review-probe.log'), JSON.stringify({ at: Date.now(), kind: 'answer', ...info }) + '\n').catch(() => undefined);
+			// Redacted here rather than at each call site: a debug log is the file people forget to
+			// turn off, so every field written now and later has to pass through the same rules.
+			void appendFile(join(store.root, 'review-probe.log'), redactText(JSON.stringify({ at: Date.now(), kind: 'answer', ...info })) + '\n').catch(() => undefined);
 		},
 		noteShape: (kind, keys) => {
 			if (store.settingsSnapshot().debugReview !== true) return;
