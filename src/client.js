@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
       'setting.secMemory': '自动放行',
       'setting.secRules': '规则引擎',
       'setting.rulesEnabled': '启用规则引擎',
-      'setting.rulesEnabledNote': '用 rules.yml 描述「什么不必问」：命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。文件在 ~/.dsh/storages/review-hub/ 下，工作区可在同目录放一份 rules.<指纹>.yml 覆盖它（文件存在即生效）',
+      'setting.rulesEnabledNote': '命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。\n文件在 ~/.dsh/storages/review-hub/rules.yml；工作区可在同目录放一份 rules.<指纹>.yml 覆盖它（文件存在即生效）',
       'builtin.listPlugins': '只读列出插件，不改变宿主状态',
       'builtin.readOnlyPluginList': '只读列出插件，不改变宿主状态',
       'builtin.readOnlyBundleList': '只读列出插件包与来源，不改变宿主状态',
@@ -183,7 +183,7 @@ window.__ModuleLoader__.load({
       'builtin.readOnlyWeb': '向外查询信息，本机不做任何改动（结果不会被自动执行）',
       'builtin.ownLedger': '只写智能体自己的记事本，不碰宿主',
       'setting.workspaceRules': '使用工作区独立规则',
-      'setting.workspaceRulesNote': '为这个工作区单独放一份规则文件。开启后在同一工作区新建会话将默认启用；已经打开的会话不受影响。文件：{path}',
+      'setting.workspaceRulesNote': '为这个工作区单独放一份规则文件。\n开启后在同一工作区新建会话将默认启用；已经打开的会话不受影响。\n文件：{path}',
       'setting.workspaceRulesOn': '为这个工作区开启',
       'setting.workspaceRulesOff': '关闭（没改过会删掉文件）',
       'setting.workspaceUnknown': '还定位不到这个会话的工作区。工作区随审批记录一起保存，而这个版本之前的记录没有这项——在本工作区触发一次审批后就会出现。',
@@ -547,7 +547,7 @@ window.__ModuleLoader__.load({
       'setting.secMemory': 'Auto-approve',
       'setting.secRules': 'Rule engine',
       'setting.rulesEnabled': 'Enable the rule engine',
-      'setting.rulesEnabledNote': 'Describe "what needs no asking" in rules.yml: a matching call is allowed outright — no AI, no interruption — and still recorded. The file lives in ~/.dsh/storages/review-hub/; a workspace may override it with rules.<fingerprint>.yml in the same folder (the file existing is the switch)',
+      'setting.rulesEnabledNote': 'A matching call is allowed outright — no AI, no interruption — and still recorded.\nFile: ~/.dsh/storages/review-hub/rules.yml; a workspace may override it with rules.<fingerprint>.yml in the same folder',
       'builtin.listPlugins': 'read-only plugin listing; changes nothing on the host',
       'builtin.readOnlyPluginList': 'read-only plugin listing; changes nothing on the host',
       'builtin.readOnlyBundleList': 'read-only listing of plugin bundles and their sources',
@@ -564,7 +564,7 @@ window.__ModuleLoader__.load({
       'builtin.readOnlyWeb': 'queries information outward; nothing local changes (results are never auto-executed)',
       'builtin.ownLedger': 'writes only the agent\'s own notebook; never touches the host',
       'setting.workspaceRules': 'Use a rule file for this workspace',
-      'setting.workspaceRulesNote': 'Keep a separate rule file for this workspace. New sessions in it will start with this on; sessions already open are unaffected. File: {path}',
+      'setting.workspaceRulesNote': 'The workspace gets its own rule file.\nNew sessions in it will start with this on; sessions already open are unaffected.\nFile: {path}',
       'setting.workspaceRulesOn': 'Turn on for this workspace',
       'setting.workspaceRulesOff': 'Turn off (the file is deleted if unedited)',
       'setting.workspaceUnknown': 'The workspace of this session is not known yet. It is recorded alongside approvals, and rows from before this version do not carry it — one approval in this workspace is enough.',
@@ -3275,6 +3275,10 @@ window.__ModuleLoader__.load({
       '.ah-divider-text{flex:none}',
       '.ah-section{margin:10px 0 2px;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);border-bottom:1px solid var(--dsw-alias-border-l2);padding-bottom:4px}',
       // pre-line: a note that says two things puts them on two lines; notes without \n are unaffected.
+      // Two long descriptions in the rule group are sentences, not labels: they wrap to their
+      // own lines instead of being clipped to one.
+      '.ah-settings-note-block{display:block;white-space:pre-line;line-height:17px;margin-top:2px}',
+      '.ah-btn-disabled{opacity:.45;cursor:not-allowed;filter:grayscale(1)}',
       '.ah-settings-note{display:block;white-space:pre-line;font-size:11px;line-height:15px;font-weight:400;color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
       '.ah-input-num{max-width:120px}',
       '.ah-view{position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1);overflow:hidden;z-index:2}',
@@ -3513,6 +3517,10 @@ window.__ModuleLoader__.load({
       '.ah-settings-tab .ah-settings{max-height:none;overflow:visible;margin:0;border:0;background:transparent;padding:2px 0}',
       '.ah-settings{margin:10px 12px;max-height:min(62vh,560px);overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}',
       '.ah-settings-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+      // A block row reads top to bottom: title, explanation, then the control. Used where the
+      // explanation is a sentence rather than a label tag.
+      '.ah-settings-stack{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0}',
+      '.ah-settings-stack .ah-settings-label{flex:none;font-weight:600}',
       '.ah-settings-row.ah-settings-stack{flex-direction:column;align-items:stretch;gap:3px}',
       '.ah-textarea{height:auto;min-height:56px;padding:6px 8px;line-height:17px;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}',
       // A switch belongs on the title row, not pushed below a long note: the note is
@@ -4371,6 +4379,7 @@ window.__ModuleLoader__.load({
       const setMemoryArmed = memArmed[1];
       const scope = React.useState('session');
       const exportScope = scope[0];
+      const setExportScope = scope[1];
       // Which workspace this session is in: its newest ledger row carries it. A session with no
       // rows yet has no workspace to offer, and the switch says so instead of guessing.
       // Ask by SESSION: the host's own header carries the workspace from the first moment, while a
@@ -4411,7 +4420,6 @@ window.__ModuleLoader__.load({
           })
           .catch(function () { setWorkspaceState({ enabled: false, loaded: true, workspace: '' }); });
       }, [ownSession, ledgerWorkspace]);
-      const setExportScope = scope[1];
 
       React.useEffect(function () {
         if (clearArmed === 0) return undefined;
@@ -4511,7 +4519,11 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'ah-settings-row ah-settings-toggle', key: key },
           h('span', { className: 'ah-settings-label' },
             label,
-            hint === '' || hint === undefined ? null : h('span', { className: 'ah-settings-note' }, hint)
+            hint === '' || hint === undefined
+              ? null
+              // `pre-line` for the two rule-engine descriptions, which are sentences with a
+              // deliberate break; every other hint is still a single line.
+              : h('span', { className: String(hint).includes('\n') ? 'ah-settings-note ah-settings-note-block' : 'ah-settings-note' }, hint)
           ),
           h('button', {
             type: 'button',
@@ -4663,17 +4675,22 @@ window.__ModuleLoader__.load({
         row('rulesEnabled', t('setting.rulesEnabled'), t('setting.rulesEnabledNote'), config.rulesEnabled === true, flip('rulesEnabled')),
         // The per-workspace switch is a FILE, not a stored boolean: it only makes sense when the
         // panel knows which workspace this session is in, which comes from its newest ledger row.
-        workspace === ''
-          ? h('div', { className: 'ah-hint', key: 'ws-none' }, t('setting.workspaceUnknown'))
-          : h('div', { className: 'ah-row ah-settings-row', key: 'ws-rules' },
-            h('div', { className: 'ah-settings-label' }, t('setting.workspaceRules')),
-            h('div', { className: 'ah-settings-note' }, t('setting.workspaceRulesNote', { path: workspace })),
-            h('button', {
-              type: 'button',
-              className: 'ah-btn',
-              key: 'ws-toggle',
-              onClick: function () { void toggleWorkspaceRules(workspaceEnabled !== true); },
-            }, t(workspaceEnabled === true ? 'setting.workspaceRulesOff' : 'setting.workspaceRulesOn'))),
+        // Always shown. A control that disappears when it cannot work is a control the human
+        // never learns exists; greyed out with a reason, it says both "this is a thing" and
+        // "here is why it is unavailable right now".
+        h('div', { className: 'ah-row ah-settings-stack', key: 'ws-rules' },
+          h('div', { className: 'ah-settings-label' }, t('setting.workspaceRules')),
+          h('div', { className: 'ah-settings-note ah-settings-note-block' },
+            workspace === ''
+              ? t('setting.workspaceUnknown')
+              : t('setting.workspaceRulesNote', { path: workspace })),
+          h('button', {
+            type: 'button',
+            className: 'ah-btn' + (workspace === '' ? ' ah-btn-disabled' : ''),
+            key: 'ws-toggle',
+            disabled: workspace === '',
+            onClick: function () { if (workspace !== '') void toggleWorkspaceRules(workspaceEnabled !== true); },
+          }, t(workspaceEnabled === true ? 'setting.workspaceRulesOff' : 'setting.workspaceRulesOn'))),
         h('div', { className: 'ah-section', key: 'sec-card' }, t('setting.secCard')),
         row('autoExpandDescription', t('setting.autoExpand'), t('setting.autoExpandNote'), config.autoExpandDescription === true, flip('autoExpandDescription')),
         row('hideKnobs', t('setting.hideKnobs'), t('setting.hideKnobsNote'), config.hideKnobs !== false, flip('hideKnobs')),

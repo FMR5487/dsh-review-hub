@@ -765,7 +765,12 @@ export function createRoutes(deps) {
 				const workspace = url.searchParams.get('workspace') || (typeof deps.workspaceOf === 'function' ? deps.workspaceOf(sessionId) : '');
 				const key = workspaceKeyOf(workspace);
 				if (key === '') {
-					sendJson(res, 200, { ok: false, reason: 'no-workspace' });
+					sendJson(res, 200, {
+						ok: false,
+						reason: sessionId === '' ? 'no-session-id' : 'workspace-unknown',
+						// Reported so "service missing" and "id not passed" can be told apart without a debugger.
+						hasSessionService: typeof deps.workspaceOf === 'function',
+					});
 					return;
 				}
 				const path = ruleFileFor(store.root, key, true);
