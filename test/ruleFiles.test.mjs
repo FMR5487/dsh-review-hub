@@ -72,6 +72,29 @@ export const cases = [
 		},
 	},
 	{
+		name: '工作区开关：生成的文件写明是哪个工作区，且不影响「没改过就删」',
+		async fn() {
+			const root = await freshRoot('wsheader');
+			const path = join(root, 'rules.11112222.yml');
+			const builtins = [{ id: 'listPlugins', match: { tools: ['plugin_manager'], params: { action: ['list_plugins'] } }, action: 'allow', reason: 'builtin.listPlugins' }];
+			// 带工作区路径生成
+			await enableWorkspaceRules(path, builtins, 'D:\\Work\\Agent\\my-project');
+			const text = await readFile(path, 'utf8');
+			assertTrue(text.includes('D:\\Work\\Agent\\my-project'), '文件里要写明工作区: ' + text.split('\n')[0]);
+			// 一行注释不能让它「看起来被改过」——否则永远删不掉
+			const off = await disableWorkspaceRules(path, builtins, 'D:\\Work\\Agent\\my-project');
+			assertEqual(off.removed, true, '带注释的原始文件仍应算「没改过」');
+		},
+	},
+	{
+		name: '工作区开关：注释里换了工作区不算改动（只比规则内容）',
+		fn() {
+			const a = '# 工作区：D:/a\nversion: 1\nrules: []\n';
+			const b = '# 工作区：D:/b\nversion: 1\nrules: []\n';
+			assertEqual(sameRuleContent(a, b), true, '注释不同不影响内容比较');
+		},
+	},
+	{
 		name: '工作区开关：内容比较忽略空白与注释，但清空算改过',
 		fn() {
 			const a = 'version: 1\nrules:\n  - match:\n      tools: [x]\n    action: allow\n    reason: y\n';

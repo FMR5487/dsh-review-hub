@@ -140,9 +140,12 @@ export function textForRule(rule, builtinName) {
  * tell that from "rules I never wrote". The defaults are a known starting point; the global
  * file is someone's current opinion.
  */
-export function defaultRuleFileText(builtinRules) {
+export function defaultRuleFileText(builtinRules, workspace) {
 	const list = Array.isArray(builtinRules) ? builtinRules : [];
 	const lines = [
+		// The workspace this file governs, spelled out. A fingerprint is not a memory aid — a
+		// year from now nobody can say which directory `rules.aecf998a.yml` belonged to.
+		...(typeof workspace === 'string' && workspace !== '' ? ['# 工作区：' + workspace] : []),
 		'# 明镜规则文件 —— 命中的调用直接放行，不送 AI，但仍记进台账。',
 		'# 文件存在即生效；删掉它，这个工作区就回到全局规则。',
 		'# 可写字段：match.tools / match.params / action(allow|ask|deny) / reason',
@@ -181,11 +184,11 @@ export function sameRuleContent(left, right) {
  * Turn the per-workspace switch on: write the default file if there is none.
  * Returns what happened so the panel can say it.
  */
-export async function enableWorkspaceRules(path, builtinRules) {
+export async function enableWorkspaceRules(path, builtinRules, workspace) {
 	const existing = await readRuleFile(path);
 	if (existing !== '') return { created: false, path };
 	await mkdir(dirname(path), { recursive: true });
-	await writeFile(path, defaultRuleFileText(builtinRules), 'utf8');
+	await writeFile(path, defaultRuleFileText(builtinRules, workspace), 'utf8');
 	return { created: true, path };
 }
 
@@ -195,10 +198,12 @@ export async function enableWorkspaceRules(path, builtinRules) {
  * A file that was edited stays: "I cleared every rule" and "I never touched this" are two
  * different intentions, and only the second one is safe to undo silently.
  */
-export async function disableWorkspaceRules(path, builtinRules) {
+export async function disableWorkspaceRules(path, builtinRules, workspace) {
 	const existing = await readRuleFile(path);
 	if (existing === '') return { removed: false, kept: false, path };
-	const pristine = sameRuleContent(existing, defaultRuleFileText(builtinRules));
+	// The header comment is part of the generated text, and `sameRuleContent` compares parsed
+	// rules (comments do not count) — so an untouched file still compares equal and is deleted.
+	const pristine = sameRuleContent(existing, defaultRuleFileText(builtinRules, workspace));
 	if (pristine === false) return { removed: false, kept: true, path };
 	try {
 		await unlink(path);

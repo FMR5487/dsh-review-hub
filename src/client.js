@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
       'setting.secMemory': '自动放行',
       'setting.secRules': '规则引擎',
       'setting.rulesEnabled': '启用规则引擎',
-      'setting.rulesEnabledNote': '命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。\n文件在 ~/.dsh/storages/review-hub/rules.yml；工作区可在同目录放一份 rules.<指纹>.yml 覆盖它（文件存在即生效）',
+      'setting.rulesEnabledNote': '命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。\n文件在 ~/.dsh/storages/review-hub/rules.yml\n工作区独立规则为 rules.<工作区目录指纹>.yml',
       'builtin.listPlugins': '只读列出插件，不改变宿主状态',
       'builtin.readOnlyPluginList': '只读列出插件，不改变宿主状态',
       'builtin.readOnlyBundleList': '只读列出插件包与来源，不改变宿主状态',
@@ -547,7 +547,7 @@ window.__ModuleLoader__.load({
       'setting.secMemory': 'Auto-approve',
       'setting.secRules': 'Rule engine',
       'setting.rulesEnabled': 'Enable the rule engine',
-      'setting.rulesEnabledNote': 'A matching call is allowed outright — no AI, no interruption — and still recorded.\nFile: ~/.dsh/storages/review-hub/rules.yml; a workspace may override it with rules.<fingerprint>.yml in the same folder',
+      'setting.rulesEnabledNote': 'A matching call is allowed outright — no AI, no interruption — and still recorded.\nFile: ~/.dsh/storages/review-hub/rules.yml\nPer-workspace rules live in rules.<workspace-fingerprint>.yml',
       'builtin.listPlugins': 'read-only plugin listing; changes nothing on the host',
       'builtin.readOnlyPluginList': 'read-only plugin listing; changes nothing on the host',
       'builtin.readOnlyBundleList': 'read-only listing of plugin bundles and their sources',
@@ -3520,6 +3520,14 @@ window.__ModuleLoader__.load({
       // A block row reads top to bottom: title, explanation, then the control. Used where the
       // explanation is a sentence rather than a label tag.
       '.ah-settings-stack{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0}',
+      // One group = a heading you can click, and a body indented behind a hairline. The line is
+      // what makes "these rows belong together" visible without adding another border.
+      '.ah-group{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}',
+      '.ah-group-head{display:flex;align-items:center;gap:8px;width:100%;padding:6px 2px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:none;cursor:pointer;font-size:11.5px;font-weight:600;letter-spacing:.02em;text-align:left;color:var(--dsw-alias-label-secondary,#b6bcc4)}',
+      '.ah-group-head:hover{color:var(--dsw-alias-label-primary,#fff)}',
+      '.ah-group-title{flex:1 1 auto;min-width:0}',
+      '.ah-group-body{display:flex;flex-direction:column;gap:2px;margin-left:9px;padding-left:11px;border-left:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28))}',
+      '.ah-group-shut .ah-group-head{border-bottom-color:transparent}',
       '.ah-settings-stack .ah-settings-label{flex:none;font-weight:600}',
       '.ah-settings-row.ah-settings-stack{flex-direction:column;align-items:stretch;gap:3px}',
       '.ah-textarea{height:auto;min-height:56px;padding:6px 8px;line-height:17px;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}',
@@ -4393,6 +4401,31 @@ window.__ModuleLoader__.load({
         }
         return '';
       })();
+      // Collapsed groups, by key. Open by default: a settings page that hides everything on
+      // arrival makes the human click six times before they can read anything.
+      const closedState = React.useState({});
+      const collClosed = closedState[0];
+      const setCollClosed = closedState[1];
+      const group = function (key, title, children) {
+        const shut = collClosed[key] === true;
+        return h('div', { className: 'ah-group' + (shut ? ' ah-group-shut' : ''), key: key }, [
+          h('button', {
+            type: 'button',
+            className: 'ah-group-head',
+            key: 'head',
+            'aria-expanded': shut ? 'false' : 'true',
+            onClick: function () {
+              const next = Object.assign({}, collClosed);
+              next[key] = collClosed[key] !== true;
+              setCollClosed(next);
+            },
+          }, [
+            h('span', { className: 'ah-group-title', key: 'title' }, title),
+            h('span', { className: 'ah-section-mark', key: 'mark' }, icon(shut ? 'chevronDown' : 'chevronUp', 12)),
+          ]),
+          shut ? null : h('div', { className: 'ah-group-body', key: 'body' }, children),
+        ]);
+      };
       const wsState = React.useState({ enabled: false, loaded: false, workspace: '' });
       const workspaceState = wsState[0];
       const setWorkspaceState = wsState[1];
@@ -4527,7 +4560,8 @@ window.__ModuleLoader__.load({
           ),
           h('button', {
             type: 'button',
-            className: 'ah-switch' + (value === true ? ' ah-switch-on' : ''),
+            className: 'ah-switch' + (value === true ? ' ah-switch-on' : '') + (onClick === undefined || onClick === null ? ' ah-switch-disabled' : ''),
+            disabled: onClick === undefined || onClick === null,
             role: 'switch',
             'aria-checked': value === true ? 'true' : 'false',
             title: label,
@@ -4618,7 +4652,7 @@ window.__ModuleLoader__.load({
 
       const tokens = reviewTokensOf(config);
       return h('div', { className: 'ah-settings' }, [
-        h('div', { className: 'ah-section', key: 'sec-ai' }, t('setting.secAi')),
+        group('ai', t('setting.secAi'), [
         h('div', { className: 'ah-settings-row ah-settings-toggle', key: 'ai' },
           h('span', { className: 'ah-settings-label' },
             t('setting.ai'),
@@ -4666,32 +4700,25 @@ window.__ModuleLoader__.load({
         row('ai-tool-brief', t('setting.aiToolBrief'), t('setting.aiToolBriefNote'), sessionBool('aiToolBrief', 'aiToolBriefLocal'), flipSession('aiToolBrief', 'aiToolBriefLocal')),
         ] : []),
 
-        h('div', { className: 'ah-section', key: 'sec-memory' }, t('setting.secMemory')),
+        ]),
+        group('memory', t('setting.secMemory'), [
         row('memory', t('setting.memory'), t('setting.memoryNote'), config.memoryEnabled === true, flip('memoryEnabled')),
         numRow('threshold', t('setting.threshold'), t('setting.thresholdNote'), config.threshold, function (value) { void savePatch({ threshold: value }); }, 1, 5),
         row('fpIgnoreJustification', t('setting.fpIgnoreJustification'), t('setting.fpIgnoreJustificationNote'), config.fpIgnoreJustification === true, flip('fpIgnoreJustification')),
         row('fileFingerprint', t('setting.fileFingerprint'), t('setting.fileFingerprintNote'), config.fileFingerprint === true, flip('fileFingerprint')),
-        h('div', { className: 'ah-section', key: 'sec-rules' }, t('setting.secRules')),
+        ]),
+        group('rules', t('setting.secRules'), [
         row('rulesEnabled', t('setting.rulesEnabled'), t('setting.rulesEnabledNote'), config.rulesEnabled === true, flip('rulesEnabled')),
         // The per-workspace switch is a FILE, not a stored boolean: it only makes sense when the
         // panel knows which workspace this session is in, which comes from its newest ledger row.
-        // Always shown. A control that disappears when it cannot work is a control the human
-        // never learns exists; greyed out with a reason, it says both "this is a thing" and
-        // "here is why it is unavailable right now".
-        h('div', { className: 'ah-row ah-settings-stack', key: 'ws-rules' },
-          h('div', { className: 'ah-settings-label' }, t('setting.workspaceRules')),
-          h('div', { className: 'ah-settings-note ah-settings-note-block' },
-            workspace === ''
-              ? t('setting.workspaceUnknown')
-              : t('setting.workspaceRulesNote', { path: workspace })),
-          h('button', {
-            type: 'button',
-            className: 'ah-btn' + (workspace === '' ? ' ah-btn-disabled' : ''),
-            key: 'ws-toggle',
-            disabled: workspace === '',
-            onClick: function () { if (workspace !== '') void toggleWorkspaceRules(workspaceEnabled !== true); },
-          }, t(workspaceEnabled === true ? 'setting.workspaceRulesOff' : 'setting.workspaceRulesOn'))),
-        h('div', { className: 'ah-section', key: 'sec-card' }, t('setting.secCard')),
+        // Same switch as every other row: it is a setting, and a setting does not change shape
+        // because its value happens to be unavailable right now — it greys out.
+        row('workspaceRules', t('setting.workspaceRules'),
+          workspace === '' ? t('setting.workspaceUnknown') : t('setting.workspaceRulesNote', { path: workspace }),
+          workspace !== '' && workspaceEnabled === true,
+          function () { if (workspace !== '') void toggleWorkspaceRules(workspaceEnabled !== true); }),
+        ]),
+        group('card', t('setting.secCard'), [
         row('autoExpandDescription', t('setting.autoExpand'), t('setting.autoExpandNote'), config.autoExpandDescription === true, flip('autoExpandDescription')),
         row('hideKnobs', t('setting.hideKnobs'), t('setting.hideKnobsNote'), config.hideKnobs !== false, flip('hideKnobs')),
         // Only offered on a Chinese host: outside it the row would toggle nothing.
@@ -4708,7 +4735,8 @@ window.__ModuleLoader__.load({
         // Last in this group because it is the most technical of the card knobs: how many
         // lines a command may take before the row starts folding it. 0 turns folding off.
         numRow('argsFoldLines', t('setting.foldLines'), t('setting.foldLinesNote'), config.argsFoldLines === undefined ? 10 : config.argsFoldLines, function (value) { void savePatch({ argsFoldLines: value }); }, 0, 200),
-        h('div', { className: 'ah-section', key: 'sec-notify' }, t('setting.secNotify')),
+        ]),
+        group('notify', t('setting.secNotify'), [
         // Permission first: without it both switches below do nothing, and saying so here is
         // cheaper than letting someone wonder why the toasts never arrive.
         h('div', { className: 'ah-settings-row', key: 'grant' },
@@ -4722,7 +4750,8 @@ window.__ModuleLoader__.load({
         // A question is answered in the conversation, so this only helps people who keep the
         // window in the background. A new interruption, therefore off by default.
         row('ai-notify-ask', t('setting.notifyAiAsk'), t('setting.notifyAiAskNote'), config.notifyAiAsk === true, flip('notifyAiAsk')),
-        h('div', { className: 'ah-section', key: 'sec-data' }, t('setting.secData')),
+        ]),
+        group('data', t('setting.secData'), [
         h('div', { className: 'ah-settings-row', key: 'export' },
           h('span', { className: 'ah-settings-label' }, t('setting.export')),
           h('label', { className: 'ah-hint' },
@@ -4763,7 +4792,8 @@ window.__ModuleLoader__.load({
         status === 'idle' ? null : h('div', { className: 'ah-hint', key: 'status' },
           status === 'saved' ? t('setting.saved') : (status === 'failed' ? t('setting.failed') : (status === 'cleared' ? t('setting.clearDone') : t('config.loading')))),
         // Everyday knobs live here; the failure-behaviour knobs are one page away.
-        h('div', { className: 'ah-hint ah-settings-more', key: 'more' }, t('setting.moreInConfig'))
+        h('div', { className: 'ah-hint ah-settings-more', key: 'more' }, t('setting.moreInConfig')),
+        ]),
       ]);
     }
 

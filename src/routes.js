@@ -791,12 +791,12 @@ export function createRoutes(deps) {
 				}
 				const body = await readBody(req);
 				if (body?.enable === true) {
-					const outcome = await enableWorkspaceRules(path, builtins);
+					const outcome = await enableWorkspaceRules(path, builtins, workspace);
 					sendJson(res, 200, { ok: true, enabled: true, created: outcome.created });
 					return;
 				}
 				if (body?.enable === false) {
-					const outcome = await disableWorkspaceRules(path, builtins);
+					const outcome = await disableWorkspaceRules(path, builtins, workspace);
 					sendJson(res, 200, { ok: true, enabled: !outcome.removed, removed: outcome.removed, kept: outcome.kept });
 					return;
 				}
