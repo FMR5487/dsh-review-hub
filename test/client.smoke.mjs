@@ -152,6 +152,12 @@ export const cases = [
 				assertEqual(zh['chip.memory'], '记忆通过');
 				assertEqual(zh['chip.ai'], 'AI 通过');
 				assertEqual(zh['chip.human'], '人工通过');
+				// 每条内置规则的理由都要有中英两份：规则名进的是台账，文案进的是人的眼睛。
+				const { BUILTIN_RULES } = await import('../src/builtinRules.js');
+				const missingZh = BUILTIN_RULES.map(function (rule) { return rule.reason; }).filter(function (key) { return zh[key] === undefined; });
+				const missingEn = BUILTIN_RULES.map(function (rule) { return rule.reason; }).filter(function (key) { return en[key] === undefined; });
+				assertEqual(missingZh.length, 0, '内置规则缺中文: ' + missingZh.join(', '));
+				assertEqual(missingEn.length, 0, '内置规则缺英文: ' + missingEn.join(', '));
 				assertEqual(zh['memory.clear'], '清空记忆');
 				assertEqual(zh['setting.clear'], '清空历史（仅当前会话）');
 				assertTrue(zh['setting.clearOn'] !== undefined);

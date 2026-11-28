@@ -10,6 +10,7 @@ import * as rules from './rules.test.mjs';
 import * as ruleFiles from './ruleFiles.test.mjs';
 import * as exportT from './export.test.mjs';
 import * as redact from './redact.test.mjs';
+import * as builtinRules from './builtinRules.test.mjs';
 import * as store from './store.test.mjs';
 import * as routes from './routes.test.mjs';
 import * as review from './review.test.mjs';
@@ -24,6 +25,7 @@ const SUITES = [
 	['ruleFiles', ruleFiles],
 	['export', exportT],
 	['redact', redact],
+	['builtinRules', builtinRules],
 	['store', store],
 	['routes', routes],
 	['review', review],
