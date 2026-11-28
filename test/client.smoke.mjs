@@ -158,6 +158,13 @@ export const cases = [
 				const missingEn = BUILTIN_RULES.map(function (rule) { return rule.reason; }).filter(function (key) { return en[key] === undefined; });
 				assertEqual(missingZh.length, 0, '内置规则缺中文: ' + missingZh.join(', '));
 				assertEqual(missingEn.length, 0, '内置规则缺英文: ' + missingEn.join(', '));
+				// 设置面板必须能真的渲染出来：一个引用了不存在变量的行会让整页变黑，
+				// 而「页面能渲染」这件事此前没有任何测试覆盖（2026-11-29 设置页全黑）。
+				const panelSeat = seats.find(function (seat) { return seat.component !== undefined && String(seat.config?.name ?? '').indexOf('config') >= 0; });
+				const card = panelSeat === undefined ? undefined : panelSeat.component;
+				assertTrue(card !== undefined, '设置卡必须有座位');
+				const tree = card({ locale: 'dsh-review-hub', debugDraft: { exportScope: 'session' } });
+				assertTrue(tree !== null && tree !== undefined, '设置卡必须能渲染，而不是崩掉');
 				assertEqual(zh['memory.clear'], '清空记忆');
 				assertEqual(zh['setting.clear'], '清空历史（仅当前会话）');
 				assertTrue(zh['setting.clearOn'] !== undefined);

@@ -186,7 +186,7 @@ window.__ModuleLoader__.load({
       'setting.workspaceRulesNote': '为这个工作区单独放一份规则文件。开启后在同一工作区新建会话将默认启用；已经打开的会话不受影响。文件：{path}',
       'setting.workspaceRulesOn': '为这个工作区开启',
       'setting.workspaceRulesOff': '关闭（没改过会删掉文件）',
-      'setting.workspaceUnknown': '这个会话还没有审批记录，暂时不知道它的工作区',
+      'setting.workspaceUnknown': '还定位不到这个会话的工作区。工作区随审批记录一起保存，而这个版本之前的记录没有这项——在本工作区触发一次审批后就会出现。',
       'chip.rule': '规则放行',
       'chip.ruleDeny': '规则拒绝',
       'chip.ruleAsk': '规则要求询问',
@@ -567,7 +567,7 @@ window.__ModuleLoader__.load({
       'setting.workspaceRulesNote': 'Keep a separate rule file for this workspace. New sessions in it will start with this on; sessions already open are unaffected. File: {path}',
       'setting.workspaceRulesOn': 'Turn on for this workspace',
       'setting.workspaceRulesOff': 'Turn off (the file is deleted if unedited)',
-      'setting.workspaceUnknown': 'No approvals recorded in this session yet, so its workspace is unknown',
+      'setting.workspaceUnknown': 'The workspace of this session is not known yet. It is recorded alongside approvals, and rows from before this version do not carry it — one approval in this workspace is enough.',
       'chip.rule': 'rule allowed',
       'chip.ruleDeny': 'rule denied',
       'chip.ruleAsk': 'rule asks',
@@ -4371,6 +4371,39 @@ window.__ModuleLoader__.load({
       const setMemoryArmed = memArmed[1];
       const scope = React.useState('session');
       const exportScope = scope[0];
+      // Which workspace this session is in: its newest ledger row carries it. A session with no
+      // rows yet has no workspace to offer, and the switch says so instead of guessing.
+      const workspace = (function () {
+        const rows = Array.isArray(view.rows) ? view.rows : [];
+        for (const item of rows) {
+          if (item !== null && typeof item.cwd === 'string' && item.cwd !== '') return item.cwd;
+        }
+        return '';
+      })();
+      const wsState = React.useState({ enabled: false, loaded: false });
+      const workspaceState = wsState[0];
+      const setWorkspaceState = wsState[1];
+      const workspaceEnabled = workspaceState.enabled;
+      const toggleWorkspaceRules = function (next) {
+        if (workspace === '') return;
+        void api('/workspace-rules', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enable: next }),
+        }).catch(function () { /* the refresh below reports the real state either way */ }).then(function () {
+          return api('/workspace-rules?workspace=' + encodeURIComponent(workspace));
+        }).then(function (body) {
+          setWorkspaceState({ enabled: body?.enabled === true, loaded: true });
+        }).catch(function () {
+          setWorkspaceState({ enabled: false, loaded: true });
+        });
+      };
+      React.useEffect(function () {
+        if (workspace === '') { setWorkspaceState({ enabled: false, loaded: true }); return; }
+        void api('/workspace-rules?workspace=' + encodeURIComponent(workspace))
+          .then(function (body) { setWorkspaceState({ enabled: body?.enabled === true, loaded: true }); })
+          .catch(function () { setWorkspaceState({ enabled: false, loaded: true }); });
+      }, [workspace]);
       const setExportScope = scope[1];
 
       React.useEffect(function () {
@@ -5456,34 +5489,6 @@ window.__ModuleLoader__.load({
       // Fetched once on mount and again when the group is opened, never on a timer.
       const tallyState = React.useState(null);
       const tally = tallyState[0];
-      // Which workspace this session is in: the newest ledger row carries it. A session with no
-      // rows yet simply has no workspace to offer, and the switch says so instead of guessing.
-      const workspace = (function () {
-        const rows = Array.isArray(view.rows) ? view.rows : [];
-        for (const row of rows) {
-          if (row !== null && typeof row.cwd === 'string' && row.cwd !== '') return row.cwd;
-        }
-        return '';
-      })();
-      const wsState = React.useState({ enabled: false, loaded: false });
-      const workspaceState = wsState[0];
-      const setWorkspaceState = wsState[1];
-      const workspaceEnabled = workspaceState.enabled;
-      const refreshWorkspaceRules = function () {
-        if (workspace === '') { setWorkspaceState({ enabled: false, loaded: true }); return; }
-        void api('/workspace-rules?workspace=' + encodeURIComponent(workspace))
-          .then(function (body) { setWorkspaceState({ enabled: body?.enabled === true, loaded: true }); })
-          .catch(function () { setWorkspaceState({ enabled: false, loaded: true }); });
-      };
-      const toggleWorkspaceRules = function (next) {
-        if (workspace === '') return;
-        void api('/workspace-rules', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enable: next }),
-        }).then(function () { refreshWorkspaceRules(); }).catch(function () { refreshWorkspaceRules(); });
-      };
-      React.useEffect(function () { refreshWorkspaceRules(); }, [workspace]);
       const setTally = tallyState[1];
       const loadTally = function () {
         api('/stats?all=1').then(function (body) {
