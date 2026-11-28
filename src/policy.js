@@ -29,6 +29,11 @@ const SECRET_PATHS = [
 	/\.pem\b/i,
 	/\bcredentials\.json\b/i,
 	/[\\/]channel-pack[\\/]/i,
+	// The rule file and its workspace variants. Not a secret, but writing one is how a session
+	// could grant itself permission: this class matches the whole argument text, so `write`,
+	// `echo >> rules.yml` and `cat x | tee rules.yml` are all caught and handed to a human.
+	/[\\/]review-hub[\\/]rules(\.[a-z0-9]+)?\.ya?ml/i,
+	// The rule file and its workspace variants. Not a secret, but writing one is how a session
 ];
 
 /** Shapes that mean "run whatever the network hands back". */

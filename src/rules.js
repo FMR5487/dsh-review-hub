@@ -276,3 +276,109 @@ export function ruleHashOf(rule, options = {}) {
 	const text = canonicalRule(rule, options.withReason !== false);
 	return createHash('sha1').update(text).digest('hex').slice(0, 12);
 }
+
+/** The action parameter a call carries, lower-cased; '' when absent or unparsable. */
+function actionOfArgs(argsText) {
+	const text = typeof argsText === 'string' ? argsText : '';
+	if (text.trim().charAt(0) !== '{') return '';
+	try {
+		const parsed = JSON.parse(text);
+		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
+		return typeof parsed.action === 'string' ? parsed.action.trim() : '';
+	} catch {
+		return '';
+	}
+}
+
+/** Does one rule accept this call? Parameter values are compared literally. */
+function ruleMatches(rule, toolName, argsText) {
+	const tools = Array.isArray(rule.tools) ? rule.tools : [];
+	if (tools.length > 0 && tools.includes(toolName) === false) return false;
+	const params = rule.params ?? {};
+	const keys = Object.keys(params);
+	if (keys.length === 0) return true;
+	let parsed;
+	try {
+		parsed = JSON.parse(typeof argsText === 'string' && argsText.trim().charAt(0) === '{' ? argsText : '{}');
+	} catch {
+		return false;
+	}
+	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+	for (const key of keys) {
+		const wanted = params[key];
+		if (Array.isArray(wanted) === false || wanted.length === 0) continue;
+		// A parameter the call does not carry cannot satisfy a rule that names it. This is the
+		// one place ajnas-policy threw a TypeError instead of answering "no match".
+		if (Object.prototype.hasOwnProperty.call(parsed, key) === false) return false;
+		const actual = parsed[key];
+		const text = typeof actual === 'string' ? actual : JSON.stringify(actual);
+		if (wanted.includes(text) === false) return false;
+	}
+	return true;
+}
+
+/** Ordering that ignores where a rule sits in the file. deny wins over ask, ask over allow. */
+const ACTION_RANK = { deny: 3, ask: 2, allow: 1 };
+
+/**
+ * The rule that decides this call, or undefined.
+ *
+ * Priority is fixed here, not in the file: a `deny` written last still beats an `allow` written
+ * first. dsh-permission-rules does the opposite (first match wins, user rules above builtins),
+ * which lets one careless line unlock what a builtin denies — the one property this plugin
+ * exists to prevent.
+ */
+export function matchRule(rules, toolName, argsText) {
+	const list = Array.isArray(rules) ? rules : [];
+	let best;
+	for (const rule of list) {
+		if (rule === null || typeof rule !== 'object') continue;
+		const action = String(rule.action ?? '').toLowerCase();
+		if (ACTION_RANK[action] === undefined) continue;
+		if (ruleMatches(rule, toolName, argsText) === false) continue;
+		if (best === undefined || ACTION_RANK[action] > ACTION_RANK[best.action]) best = Object.assign({}, rule, { action });
+	}
+	return best;
+}
+
+/**
+ * Drop rules that name a tool or an action value this machine has never seen.
+ *
+ * The host exposes no tool registry, so the only evidence available is the ledger. A rule for a
+ * tool that has never run is disabled and reported rather than kept as a rule that silently
+ * never fires — which is what dsh-permission-rules does and what costs hours to find.
+ *
+ * @param {object[]} rules parsed rules
+ * @param {{tools: string[], actions: Record<string, string[]>}} seen what the ledger proves exists
+ * @returns {{rules: object[], rejected: {rule: object, why: string}[]}}
+ */
+export function resolveRules(rules, seen) {
+	const list = Array.isArray(rules) ? rules : [];
+	const tools = new Set(Array.isArray(seen?.tools) ? seen.tools : []);
+	const actions = seen?.actions !== null && typeof seen?.actions === 'object' ? seen.actions : {};
+	const kept = [];
+	const rejected = [];
+	for (const rule of list) {
+		const names = Array.isArray(rule?.tools) ? rule.tools : [];
+		const missingTool = names.find((name) => tools.has(name) === false);
+		if (missingTool !== undefined) {
+			rejected.push({ rule, why: '工具 ' + missingTool + ' 在这台机器上从没出现过' });
+			continue;
+		}
+		let bad;
+		for (const name of names) {
+			const known = Array.isArray(actions[name]) ? actions[name] : [];
+			const wanted = rule.params?.action;
+			if (Array.isArray(wanted) === false) continue;
+			for (const value of wanted) {
+				if (known.includes(value) === false) bad = name + ' ' + value;
+			}
+		}
+		if (bad !== undefined) {
+			rejected.push({ rule, why: '动作 ' + bad + ' 从来没出现过' });
+			continue;
+		}
+		kept.push(rule);
+	}
+	return { rules: kept, rejected };
+}

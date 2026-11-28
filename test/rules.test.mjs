@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
-import { parseRules, canonicalRule, ruleHashOf } from '../src/rules.js';
+import { parseRules, canonicalRule, ruleHashOf, matchRule, resolveRules } from '../src/rules.js';
 
 const ok = (text) => {
 	const out = parseRules(text);
@@ -106,6 +106,51 @@ rules:
 			const b = ok('rules:\n  - match:\n      tools: [x]\n    action: allow\n    reason: 理由二\n').rules[0];
 			assertTrue(ruleHashOf(a) !== ruleHashOf(b), '用户规则：理由变了就是新版本（理由只在文件里）');
 			assertEqual(ruleHashOf(a, { withReason: false }), ruleHashOf(b, { withReason: false }), '内置规则：理由在代码里，不进哈希');
+		},
+	},
+	{
+		name: '规则匹配：工具名与动作都必须对上' ,
+		fn() {
+			const r = ok('rules:\n  - match:\n      tools: [plugin_manager]\n      params:\n        action: [list_plugins]\n    action: allow\n    reason: x\n').rules;
+			assertEqual(matchRule(r, 'plugin_manager', '{"action":"list_plugins"}').action, 'allow', '完全命中');
+			assertEqual(matchRule(r, 'plugin_manager', '{"action":"install_bundle"}'), undefined, '动作不同不命中');
+			assertEqual(matchRule(r, 'ops_bash', '{"action":"list_plugins"}'), undefined, '工具不同不命中');
+		},
+	},
+	{
+		name: '规则匹配：只写 tools 不写 params 时匹配整个工具',
+		fn() {
+			const r = ok('rules:\n  - match:\n      tools: [job_list]\n    action: allow\n    reason: x\n').rules;
+			assertEqual(matchRule(r, 'job_list', '{}').action, 'allow');
+			assertEqual(matchRule(r, 'job_list', '').action, 'allow', '没有参数也能命中');
+		},
+	},
+	{
+		name: '规则匹配：优先级 deny > ask > allow，与书写顺序无关',
+		fn() {
+			const rules = ok('rules:\n  - match:\n      tools: [plugin_manager]\n    action: allow\n    reason: 先写的 allow\n  - match:\n      tools: [plugin_manager]\n      params:\n        action: [install_bundle]\n    action: deny\n    reason: 后写的 deny\n').rules;
+			const hit = matchRule(rules, 'plugin_manager', '{"action":"install_bundle"}');
+			assertEqual(hit.action, 'deny', 'deny 赢，哪怕它写在后面');
+			assertEqual(hit.reason, '后写的 deny', '命中理由要对');
+		},
+	},
+	{
+		name: '规则匹配：参数取值在数组里就算命中',
+		fn() {
+			const r = ok('rules:\n  - match:\n      tools: [plugin_manager]\n      params:\n        action: [list_plugins, list_bundles]\n    action: allow\n    reason: x\n').rules;
+			assertEqual(matchRule(r, 'plugin_manager', '{"action":"list_bundles"}').action, 'allow');
+			assertEqual(matchRule(r, 'plugin_manager', '{"action":"list_bundles","offset":0}').action, 'allow', '多余参数不影响');
+		},
+	},
+	{
+		name: '规则校验：工具名或动作名没见过就禁用该条',
+		fn() {
+			const rules = ok('rules:\n  - match:\n      tools: [never_seen_tool]\n    action: allow\n    reason: x\n  - match:\n      tools: [plugin_manager]\n      params:\n        action: [list_plugin]\n    action: allow\n    reason: y\n').rules;
+			const seen = resolveRules(rules, { tools: ['plugin_manager'], actions: { plugin_manager: ['list_plugins'] } });
+			assertEqual(seen.rules.length, 0, '两条都不可用');
+			assertEqual(seen.rejected.length, 2, '两条都要被记下来');
+			assertTrue(seen.rejected[0].why.includes('工具'), '第一条因为工具名: ' + seen.rejected[0].why);
+			assertTrue(seen.rejected[1].why.includes('动作'), '第二条因为动作名: ' + seen.rejected[1].why);
 		},
 	},
 	{

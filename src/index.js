@@ -21,6 +21,9 @@ import { createRequire } from 'node:module';
 import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute } from './store.js';
 import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isUnjudgedTool, toolsPolicyOf } from './policy.js';
+import { parseRules, matchRule, resolveRules } from './rules.js';
+import { BUILTIN_RULES } from './builtinRules.js';
+import { createRuleTexts, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
 import { classifyAgent, clampByAgent } from './agentPolicy.js';
 import { argumentKeysOf, evidenceFor, eventsOf, parseEscalation, toolBriefOf } from './evidence.js';
 import { contextFor } from './context.js';
@@ -49,6 +52,11 @@ const HUMAN_MIN_MS = 300;
 
 let activeStore;
 let activeReviewer;
+/** Rule texts for the ledger's `ruleRef`; created with the store root in apply(). */
+let ruleTexts;
+/** Which tools and action values the ledger proves exist; refreshed on a timer. */
+let ruleEvidence = { tools: [], actions: {} };
+let ruleEvidenceAt = 0;
 let activeSnapshot;
 let agentsService;
 /** Resolved lazily: `llm` is an optional service and must not gate the mount. */
@@ -472,6 +480,61 @@ async function decideMemory(store, sessionId, fp, settings) {
  * One approval. Records exactly one row, whichever branch answered.
  * @returns the chain's outcome, unchanged.
  */
+/**
+ * The rules that apply to this session, already validated against the ledger.
+ *
+ * Returns an empty list when the feature is off, the file is absent, or the file is broken —
+ * a rule file must never be able to break an approval. A broken file is reported through the
+ * settings panel (the parse error is kept on `lastRuleError`), not thrown into the chain.
+ */
+async function rulesForSession(sessionId, events, settings) {
+	if (settings?.rulesEnabled !== true || activeStore === undefined) return { rules: [], error: '', builtins: [] };
+	const cwd = workingDirectoryOf(events);
+	const key = workspaceKeyOf(cwd);
+	const path = ruleFileFor(activeStore.root, key, true);
+	const text = await readRuleFile(path);
+	// A workspace file that exists replaces the global one outright (no merging): one place to
+	// look when asking "which rule let this through".
+	const chosen = text !== '' ? text : await readRuleFile(ruleFileFor(activeStore.root, '', true));
+	const builtins = builtinRules();
+	if (chosen === '') return { rules: builtins, error: '', builtins };
+	const parsed = parseRules(chosen);
+	if (parsed.error !== undefined) return { rules: builtins, error: parsed.error, builtins };
+	// Builtins are already known to be valid: they ship with the plugin.
+	const resolved = resolveRules(parsed.rules, ruleEvidenceCache());
+	return { rules: builtins.concat(resolved.rules), error: resolved.rejected.length === 0 ? '' : resolved.rejected.map(function (item) { return item.why; }).join('；'), builtins };
+}
+
+/**
+ * Record what this rule means, and return the ref the ledger row carries.
+ *
+ * The ref is content-addressed, so a rule that fires a hundred times stores its text once.
+ * A failure here must never change the decision: the ref is evidence, not judgement.
+ */
+async function rememberRule(rule, ruleSet) {
+	const isBuiltin = typeof rule?.builtinId === 'string' && rule.builtinId !== '';
+	const ref = refForRule(rule, isBuiltin ? rule.builtinId : '');
+	if (ruleTexts !== undefined) {
+		try {
+			await ruleTexts.remember(ref, textForRule(rule, isBuiltin ? rule.builtinId : ''));
+		} catch {
+			/* the row keeps the ref; a missing text is a lookup miss, not a wrong decision */
+		}
+	}
+	return ref;
+}
+
+/** Cached: rebuilding the evidence set walks every row, and rules are consulted per approval. */
+function ruleEvidenceCache() {
+	const now = Date.now();
+	if (now - ruleEvidenceAt < 60000) return ruleEvidence;
+	ruleEvidenceAt = now;
+	if (activeStore !== undefined) {
+		void activeStore.ruleEvidence().then(function (value) { ruleEvidence = value; }, function () { /* keep the old snapshot */ });
+	}
+	return ruleEvidence;
+}
+
 async function answerer(request, next) {
 	if (typeof next !== 'function') return Promise.resolve('unavailable');
 	const id = randomUUID();
@@ -565,12 +628,36 @@ async function answerer(request, next) {
 		return humanPromise;
 	};
 	try {
+		// Declarative rules. The two halves sit at different depths on purpose: a rule that
+		// TIGHTENS (deny/ask) runs before everything else, and a rule that LOOSENS (allow) runs
+		// after memory and the file switch — so an `allow` can never skip the L1 coarse screen,
+		// which exists precisely for shapes nobody has judged yet.
+		const ruleSet = hardRisk === undefined ? await rulesForSession(sessionId, events, settings) : { rules: [], error: '', builtins: [] };
+		const denyOrAsk = ruleSet.rules.filter(function (item) { return item.action !== 'allow'; });
+		const allowOnly = ruleSet.rules.filter(function (item) { return item.action === 'allow'; });
+		const ruleHit = denyOrAsk.length === 0 ? undefined : matchRule(denyOrAsk, toolName, argsText);
+		const allowHit = allowOnly.length === 0 ? undefined : matchRule(allowOnly, toolName, argsText);
 		// 记忆: a repeatable operation the human already approved N times.
 		const hit = hardRisk === undefined && softRisk === false ? await decideMemory(store, sessionId, fp, settings) : undefined;
 		const fileHits = fileArmed === false || store === undefined
 			? 0
 			: await store.fileCount(sessionId, filePath).catch(() => 0);
-		if (hit !== undefined) {
+		if (ruleHit !== undefined && ruleHit.action === 'deny') {
+			// A rule deny short-circuits everything: it is the strictest thing a config file may say.
+			outcome = 'rejected';
+			decidedBy = 'rule';
+			row.ruleRef = await rememberRule(ruleHit, ruleSet);
+			row.reason = ruleHit.reason;
+			counters.asked += 0;
+		} else if (ruleHit !== undefined && ruleHit.action === 'ask') {
+			// Still a question for a human, but the file said to ask: record why.
+			row.aiSkip = 'rule:ask';
+			row.reason = ruleHit.reason;
+			row.ruleRef = await rememberRule(ruleHit, ruleSet);
+		}
+		if (ruleHit !== undefined && ruleHit.action === 'deny') {
+			// (handled above; the chain below must not run)
+		} else if (hit !== undefined) {
 			outcome = 'allowed-once';
 			decidedBy = 'memory';
 			memoryCount = hit.count;
@@ -584,6 +671,13 @@ async function answerer(request, next) {
 			memoryCount = fileHits;
 			row.note = 'file-auto-pass';
 			counters.memory += 1;
+		} else if (allowHit !== undefined) {
+			// A rule allow runs HERE, after memory and the file switch: it loosens, and loosening
+			// must not skip the coarse screen above.
+			outcome = 'allowed-once';
+			decidedBy = 'rule';
+			row.ruleRef = await rememberRule(allowHit, ruleSet);
+			row.reason = allowHit.reason;
 		} else {
 			// Invariant: an AI verdict can never overwrite a human one. Two shapes serve it:
 			// either the reviewer answers first and we ask the human only on `ask`, or the
@@ -875,6 +969,7 @@ export function apply(ctx, rawConfig = {}) {
 	// Kept as a promise: settings load asynchronously, and reading them before this
 	// resolves returns the defaults (see the retention sweep below).
 	const loaded = store.ensureLoaded().catch(() => undefined);
+	ruleTexts = createRuleTexts(join(store.root, 'rule-texts.json'));
 
 	// The write-ahead snapshot rides the tool waterfall — the only place the
 	// before-content still exists. It observes and never decides: every branch must

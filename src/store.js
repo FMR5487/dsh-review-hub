@@ -41,6 +41,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	 * there (2026-11-28).
 	 */
 	argsFoldLines: 10,
+	/** Declarative rules: off until the human writes a rule file and flips this on. */
+	rulesEnabled: false,
 	/** Show bookkeeping actions (list_bundles, install_bundle) in Chinese; display only. */
 	translateActions: false,
 	/**
@@ -309,7 +311,7 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	const langOk = (value) => value === '' || (typeof value === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/.test(value));
 	if (langOk(patch.reviewerLocale)) next.reviewerLocale = patch.reviewerLocale;
 	if (langOk(patch.panelLocale)) next.panelLocale = patch.panelLocale;
-	for (const key of ['aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
+	for (const key of ['rulesEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
 		if (typeof patch[key] === 'boolean') next[key] = patch[key];
 	}
 	for (const [key, bounds] of Object.entries(BOUNDS)) {
@@ -968,6 +970,41 @@ export function createStore(options = {}) {
 	 * dropped, which is the point: this is the ledger's own memory, not the session list.
 	 * The buckets are mutually exclusive, so they add up to `total`.
 	 */
+	/**
+	 * What the ledger proves exists: every tool name that has ever been decided, and the
+	 * `action` values seen under each of them.
+	 *
+	 * This is the only evidence available to validate a rule — the host exposes no tool
+	 * registry to a plugin. `resolveRules` uses it to disable a rule that names something
+	 * this machine has never seen, instead of leaving it in place to silently never fire.
+	 */
+	async function ruleEvidence() {
+		await ensureLoaded();
+		const tools = new Set();
+		const actions = Object.create(null);
+		for (const [key, list] of sessions) {
+			const floor = clearedAt(key);
+			for (const row of list) {
+				if ((Number(row.ts) || 0) <= floor) continue;
+				const tool = typeof row.toolName === 'string' ? row.toolName : '';
+				if (tool === '') continue;
+				tools.add(tool);
+				const text = typeof row.argsText === 'string' ? row.argsText : '';
+				if (text.trim().charAt(0) !== '{') continue;
+				try {
+					const parsed = JSON.parse(text);
+					const action = parsed !== null && typeof parsed === 'object' && typeof parsed.action === 'string' ? parsed.action.trim() : '';
+					if (action === '') continue;
+					if (actions[tool] === undefined) actions[tool] = [];
+					if (actions[tool].includes(action) === false) actions[tool].push(action);
+				} catch {
+					/* a row whose args were cut proves nothing about its action */
+				}
+			}
+		}
+		return { tools: [...tools], actions };
+	}
+
 	async function tallyAll() {
 		await ensureLoaded();
 		// A null prototype: tool names are attacker-influenced strings, and `byTool['__proto__']`
@@ -1023,6 +1060,7 @@ export function createStore(options = {}) {
 		fileCounts,
 		stats,
 		tallyAll,
+		ruleEvidence,
 		clear,
 		memoryRows,
 		memoryEntry,

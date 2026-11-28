@@ -25,6 +25,25 @@ export const cases = [
 		},
 	},
 	{
+		name: 'policy: 规则文件自己也是 L0 —— 写它就是给自己发权限',
+		fn() {
+			// The path class matches the whole argument text, so all four ways of writing the file
+			// are caught: the tool that names it, and a shell that spells it.
+			const routes = [
+				['write', JSON.stringify({ file_path: 'C:/Users/FMR/.dsh/storages/review-hub/rules.yml', content: 'x' })],
+				['write', JSON.stringify({ file_path: 'C:/Users/FMR/.dsh/storages/review-hub/rules.a1b2c3d4.yml', content: 'x' })],
+				['ops_bash', shell("echo 'x' >> ~/.dsh/storages/review-hub/rules.yml")],
+				['ops_bash', shell('cat x | tee /home/u/.dsh/storages/review-hub/rules.yml')],
+			];
+			for (const [tool, args] of routes) {
+				assertEqual(hardRisk(tool, args)?.rule, 'credentials', tool + ' 应当被拦');
+			}
+			// The rest of the storage directory is not protected — reading the ledger is normal.
+			assertEqual(hardRisk('write', JSON.stringify({ file_path: 'C:/Users/FMR/.dsh/storages/review-hub/entries.json' })), undefined);
+			assertEqual(hardRisk('ops_bash', shell('cat ./rules.yml')), undefined, '别处的同名文件不管');
+		},
+	},
+	{
 		name: 'policy: 自建自删的探针文件交给 AI，而不是直接转人工',
 		fn() {
 			// The recurring shape in this project: build a probe, run it, delete it in the same line.
