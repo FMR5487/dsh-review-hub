@@ -1120,6 +1120,8 @@ export function apply(ctx, rawConfig = {}) {
 			agentFor: resolveAgent,
 			/** A human label for "another session": the aggregate row names it. */
 			titleFor: (sessionId) => titleOfSession(resolveAgent(sessionId)),
+			/** Rule texts referenced by these rows: an export carries its own evidence. */
+			ruleTexts: async (rows) => (ruleTexts === undefined ? {} : ruleTexts.pickup((rows ?? []).map((row) => row?.ruleRef).filter((ref) => typeof ref === 'string' && ref !== ''))),
 			version: VERSION,
 			settings: () => store.settingsSnapshot(),
 			pendingView: () => [...pending.values()],

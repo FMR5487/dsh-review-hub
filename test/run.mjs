@@ -8,6 +8,7 @@ import * as units from './units.test.mjs';
 import * as catalog from './catalog.test.mjs';
 import * as rules from './rules.test.mjs';
 import * as ruleFiles from './ruleFiles.test.mjs';
+import * as exportT from './export.test.mjs';
 import * as store from './store.test.mjs';
 import * as routes from './routes.test.mjs';
 import * as review from './review.test.mjs';
@@ -20,6 +21,7 @@ const SUITES = [
 	['catalog', catalog],
 	['rules', rules],
 	['ruleFiles', ruleFiles],
+	['export', exportT],
 	['store', store],
 	['routes', routes],
 	['review', review],

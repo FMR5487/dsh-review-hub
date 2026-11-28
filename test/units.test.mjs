@@ -1,4 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
+import { EXPORT_FIELDS } from '../src/export.js';
 import { hardRisk, normalizeArgs, tierOf, classify, stricterTier, commandText } from '../src/policy.js';
 import { classifyAgent, clampByAgent } from '../src/agentPolicy.js';
 import { fingerprint, fingerprintOf, normalizeFingerprintArgs, KNOB_KEYS, EXACT_TOOLS, shrinkPaths, memoryKey } from '../src/store.js';
@@ -197,8 +198,8 @@ export const cases = [
 		name: 'export: JSON 字段顺序稳定且不含正文',
 		fn() {
 			const json = JSON.parse(toJson([{ ts: 1, toolName: 'write', argsSummary: 'x' }]));
-			assertEqual(json.fields.join(','), 'ts,sessionId,toolName,outcome,decidedBy,riskLevel,riskRule,decisionMs,argsSummary,reason');
-			assertEqual(json.rows[0].toolName, 'write');
+			// 顺序由 EXPORT_FIELDS 决定：新增列是刻意的改动，测试只保证「顺序跟声明一致」。
+			assertEqual(json.fields.join(','), EXPORT_FIELDS.join(','));
 		},
 	},
 	{

@@ -897,7 +897,10 @@ export function createRoutes(deps) {
 				const rows = (await store.query({ session: scope === 'all' ? undefined : session, limit: 5000 })).entries;
 				const sessionTitle = scope === 'session' && typeof deps.titleFor === 'function' ? deps.titleFor(session) : '';
 				const name = fileName(scope, format, sessionTitle);
-				const body = format === 'json' ? toJson(rows) : toCsv(rows);
+				// The rule texts this export references travel with it: an archive that says
+				// `ruleRef: 9ff351ebf431` and nothing else cannot be re-read a year later.
+				const ruleTexts = typeof deps.ruleTexts === 'function' ? await deps.ruleTexts(rows).catch(() => ({})) : undefined;
+				const body = format === 'json' ? toJson(rows, { ruleTexts }) : toCsv(rows);
 				sendText(res, 200, body, {
 					'content-type': format === 'json' ? 'application/json; charset=utf-8' : 'text/csv; charset=utf-8',
 					// A CJK title cannot travel in a latin1 header: keep an ASCII fallback and

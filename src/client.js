@@ -164,6 +164,15 @@ window.__ModuleLoader__.load({
       'stats.aborted': '中断',
       'stats.cache': '审批缓存命中',
       'setting.secMemory': '自动放行',
+      'setting.secRules': '规则引擎',
+      'setting.rulesEnabled': '启用规则引擎',
+      'setting.rulesEnabledNote': '用 rules.yml 描述「什么不必问」：命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。文件在 ~/.dsh/storages/review-hub/ 下，工作区可在同目录放一份 rules.<指纹>.yml 覆盖它（文件存在即生效）',
+      'builtin.listPlugins': '只读列出插件，不改变宿主状态',
+      'chip.rule': '规则放行',
+      'chip.ruleDeny': '规则拒绝',
+      'chip.ruleAsk': '规则要求询问',
+      'row.ruleLabel': '命中规则',
+      'row.ruleMissing': '（规则原文未记录，可能是旧版本的行）',
       'setting.secCard': 'UI与提示卡',
       'setting.foldLines': '折叠阈值',
       'setting.foldLinesNote': '命令占用的屏幕行数超过这个值才折叠（0 = 不折叠）。换行和自动换行都算',
@@ -517,6 +526,15 @@ window.__ModuleLoader__.load({
       'stats.aborted': 'aborted',
       'stats.cache': 'approval cache hits',
       'setting.secMemory': 'Auto-approve',
+      'setting.secRules': 'Rule engine',
+      'setting.rulesEnabled': 'Enable the rule engine',
+      'setting.rulesEnabledNote': 'Describe "what needs no asking" in rules.yml: a matching call is allowed outright — no AI, no interruption — and still recorded. The file lives in ~/.dsh/storages/review-hub/; a workspace may override it with rules.<fingerprint>.yml in the same folder (the file existing is the switch)',
+      'builtin.listPlugins': 'read-only plugin listing; changes nothing on the host',
+      'chip.rule': 'rule allowed',
+      'chip.ruleDeny': 'rule denied',
+      'chip.ruleAsk': 'rule asks',
+      'row.ruleLabel': 'matched rule',
+      'row.ruleMissing': '(rule text not recorded — probably an older row)',
       'setting.secCard': 'UI and hint cards',
       'setting.foldLines': 'fold threshold',
       'setting.foldLinesNote': 'fold a command once it fills more than this many rows (0 = never). Soft-wrapped rows count too',
@@ -1286,12 +1304,31 @@ window.__ModuleLoader__.load({
       return entry.aiSource === 'ai' || entry.aiSource === 'cache';
     }
 
+    /**
+     * A rule ref, shortened for a chip: hash refs show their first 8 characters, builtin refs
+     * show the rule's name (the hash is in the tooltip).
+     */
+    function shortRuleRef(ref) {
+      const text = String(ref ?? '');
+      if (text.startsWith('builtin:') === true) {
+        const parts = text.split(':');
+        return parts.length >= 2 ? parts[1] : text;
+      }
+      return text.slice(0, 8);
+    }
+
     function chipOf(entry, t) {
       const by = entry && entry.decidedBy;
       const denied = entry && entry.outcome === 'rejected';
       const cancelled = entry && entry.outcome === 'cancelled';
       const pre = aiEscalated(entry) === true && cancelled === false ? t('chip.aiRejected') : undefined;
       if (cancelled) return { text: t('chip.cancelled'), tone: 'muted' };
+      // A rule row is neither a review nor a human decision: it is a written-down promise.
+      // Its own tone (cyan) says so, and the row still carries which rule it was.
+      if (by === 'rule') {
+        const text = denied === true ? t('chip.ruleDeny') : (aiEscalated(entry) === true ? t('chip.ruleAsk') : t('chip.rule'));
+        return { text: text, tone: 'rule' };
+      }
       if (by === 'memory') return { text: t('chip.memory'), tone: 'learn' };
       if (by === 'ai') return { text: denied ? t('chip.aiDeny') : t('chip.ai'), tone: denied ? 'danger' : 'ok' };
       if (by === 'human') {
@@ -1515,6 +1552,18 @@ window.__ModuleLoader__.load({
       'no llm service',
       'ai disabled',
     ];
+
+    /**
+     * A rule's reason as the panel should show it: `builtin.*` is a locale key, anything else
+     * is text the human wrote and must be shown verbatim (translating someone's own note is
+     * how an audit trail starts lying).
+     */
+    function reasonTextOf(text, t) {
+      const value = String(text ?? '');
+      if (value.startsWith('builtin.') === false) return value;
+      const translated = t(value);
+      return translated === value ? value : translated;
+    }
 
     function isDescription(text) {
       if (typeof text !== 'string' || text === '') return false;
@@ -3373,6 +3422,10 @@ window.__ModuleLoader__.load({
       '.ah-tone-learn{color:var(--ah-memory-fg,#2f6fd0);background:var(--ah-memory-bg,rgba(47,111,208,.12));border-color:transparent}',
       '.ah-tone-danger{color:var(--dsw-alias-state-error-primary,#d93a3a)}',
       '.ah-tone-muted{color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
+      // Cyan (#00ffff) and nothing near it: the AI green and the memory blue both sit next
+      // to cyan on the wheel, so this tone is used for rule rows only.
+      '.ah-tone-rule{color:#00ffff;background:rgba(0,255,255,.12);border-color:transparent}',
+      '.ah-card-chip-rule{background:rgba(0,255,255,.14);color:#00ffff}',
       '.ah-time-stamp{flex:0 0 auto;align-self:flex-start;margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
       // The lane and its date are one unit: the group takes the free space, not the date.
       // Deliberately NOT flex — a flex container trims the spaces around "·" (so the copy
@@ -4528,6 +4581,8 @@ window.__ModuleLoader__.load({
         numRow('threshold', t('setting.threshold'), t('setting.thresholdNote'), config.threshold, function (value) { void savePatch({ threshold: value }); }, 1, 5),
         row('fpIgnoreJustification', t('setting.fpIgnoreJustification'), t('setting.fpIgnoreJustificationNote'), config.fpIgnoreJustification === true, flip('fpIgnoreJustification')),
         row('fileFingerprint', t('setting.fileFingerprint'), t('setting.fileFingerprintNote'), config.fileFingerprint === true, flip('fileFingerprint')),
+        h('div', { className: 'ah-section', key: 'sec-rules' }, t('setting.secRules')),
+        row('rulesEnabled', t('setting.rulesEnabled'), t('setting.rulesEnabledNote'), config.rulesEnabled === true, flip('rulesEnabled')),
         h('div', { className: 'ah-section', key: 'sec-card' }, t('setting.secCard')),
         row('autoExpandDescription', t('setting.autoExpand'), t('setting.autoExpandNote'), config.autoExpandDescription === true, flip('autoExpandDescription')),
         row('hideKnobs', t('setting.hideKnobs'), t('setting.hideKnobsNote'), config.hideKnobs !== false, flip('hideKnobs')),
@@ -4719,7 +4774,14 @@ window.__ModuleLoader__.load({
             // ledger held `aiError` the whole time (2026-11-27).
             reasonOpen && (reason.own !== '' || reason.ai !== '' || reviewFailure !== '')
               ? h('div', { className: 'ah-row-reason', key: 'reason' }, [
-                reason.own === '' ? null : h('div', { className: 'ah-row-reason-own', key: 'own' }, reason.own),
+                // A rule row must say WHICH rule. Shown here, next to the caller's own note,
+                // rather than inside the reviewer's block — a rule row has no reviewer block.
+                typeof entry.ruleRef !== 'string' || entry.ruleRef === ''
+                  ? null
+                  : h('div', { className: 'ah-row-reason-rule', key: 'rule' },
+                    h('span', { className: 'ah-risk ah-risk-rule', title: entry.ruleRef },
+                      opts.t('row.ruleLabel') + ' · ' + shortRuleRef(entry.ruleRef))),
+                reason.own === '' ? null : h('div', { className: 'ah-row-reason-own', key: 'own' }, reasonTextOf(reason.own, opts.t)),
                 reason.ai === '' && reviewFailure === ''
                   ? null
                   : h('div', {
@@ -4763,11 +4825,11 @@ window.__ModuleLoader__.load({
                           onClick: function () { openPrompt(entry); },
                         }, icon('prompt', 14))
                         : null),
-                    h('div', { className: 'ah-row-reason-text', key: 'text' }, reason.ai === '' ? reviewFailure : reason.ai)),
+                    h('div', { className: 'ah-row-reason-text', key: 'text' }, reasonTextOf(reason.ai === '' ? reviewFailure : reason.ai, opts.t))),
                 // The icon answers "why did it decide that"; a failure answers "why is there no
                 // decision", and it is a different sentence, so it gets its own line.
                 reviewFailure !== '' && reason.ai !== ''
-                  ? h('div', { className: 'ah-row-reason-fail', key: 'fail' }, reviewFailure)
+                  ? h('div', { className: 'ah-row-reason-fail', key: 'fail' }, reasonTextOf(reviewFailure, opts.t))
                   : null,
               ])
               : null,
@@ -6696,6 +6758,8 @@ window.__ModuleLoader__.load({
         configCard: ConfigCard,
         aiEscalated: aiEscalated,
         chipOf: chipOf,
+        shortRuleRef: shortRuleRef,
+        reasonTextOf: reasonTextOf,
         memoryText: memoryText,
         foldedOf: foldedOf,
         timelineTextOf: timelineTextOf,

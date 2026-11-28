@@ -431,6 +431,16 @@ export const cases = [
 			// 正常行不能带上那个类：它有风险/用时等文字做邻居，基线对齐才是对的。
 			const normalNode = bag.approvalRowNode({ id: 'n1', ts: 1700000000000, toolName: 'pwsh', decidedBy: 'ai', outcome: 'allowed-once', aiSource: 'ai', aiReason: 'fine', reason: 'escalate' }, openOpts);
 			assertTrue(findClass(normalNode, 'ah-row-reason-ai-fail') === null, '正常行不该用失败行的对齐');
+			// 规则行：chip 是青色，详情里必须说出是哪条规则（只写「规则放行」是死胡同）。
+			assertEqual(bag.chipOf({ decidedBy: 'rule' }, function (k) { return k; }).tone, 'rule', '规则行有自己的色调');
+			const ruleRow = bag.approvalRowNode({ id: 'ru1', ts: 1700000000000, toolName: 'plugin_manager', decidedBy: 'rule', outcome: 'allowed-once', ruleRef: 'builtin:listPlugins:9ff351ebf431', reason: 'builtin.listPlugins' }, openOpts);
+			assertTrue(findClass(ruleRow, 'ah-risk-rule') !== null, '详情里要显示命中规则');
+			const drawn = JSON.stringify(ruleRow);
+			assertTrue(drawn.includes('listPlugins'), '规则名要出现在行里（不是只有哈希）: ' + drawn.slice(0, 200));
+			assertTrue(drawn.includes('builtin:listPlugins:9ff351ebf431'), '完整 ref 进 tooltip');
+			// 内置理由是 locale key，用户写的是自由文本——只有前者能被翻译。
+			assertEqual(bag.shortRuleRef('builtin:listPlugins:abc123'), 'listPlugins');
+			assertEqual(bag.shortRuleRef('9ff351ebf431'), '9ff351eb');
 			// 分割线自己就是那条线：它上面那一行去掉自己的下边框，否则会看到两条相距几像素的线。
 			// 用节点标记而不是 `:has(+ .ah-divider)`——老引擎解析不了那个选择器，会整条规则丢掉。
 			const node0 = function (key) { return { type: 'div', props: { className: 'ah-row', key: key } }; };

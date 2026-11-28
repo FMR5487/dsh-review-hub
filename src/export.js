@@ -16,6 +16,7 @@ export const EXPORT_FIELDS = Object.freeze([
 	'decisionMs',
 	'argsSummary',
 	'reason',
+	'ruleRef',
 ]);
 
 function isoOf(ts) {
@@ -28,6 +29,43 @@ function cell(value) {
 	if (value === undefined || value === null) return '';
 	const text = String(value);
 	return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+}
+
+/** Keys that carry the command line, most specific first. Same ladder as the panel. */
+const COMMAND_KEYS = ['command', 'cmd', 'script', 'code'];
+/** How much of a non-command argument blob an export keeps. */
+const ARGS_CAP = 2000;
+
+/**
+ * The full argument text, shaped for the export.
+ *
+ * The panel shortens a long command to head+tail because a screen is small. An export has no
+ * such limit and exists to be read later, where a command with its middle cut out answers
+ * nothing — 13% of a real ledger was affected. So: rebuild the full text here, and redact it.
+ *
+ * A command keeps its whole body. Everything else (a write's content, a JSON soup) is capped:
+ * those are not commands, and one 200 KB blob in a CSV helps nobody.
+ */
+function fullArgsOf(row) {
+	const summary = typeof row?.argsSummary === 'string' ? row.argsSummary : '';
+	const raw = typeof row?.argsText === 'string' ? row.argsText : '';
+	if (raw.trim().charAt(0) !== '{') return summary;
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return summary;
+	}
+	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return summary;
+	for (const key of COMMAND_KEYS) {
+		const value = parsed[key];
+		if (typeof value === 'string' && value !== '') return value;
+	}
+	// Not a command: keep the summary the panel already shaped when it is informative, and
+	// only reach for the raw blob when the summary was cut.
+	if (summary !== '' && summary.includes('omitted') === false) return summary;
+	const text = raw;
+	return text.length > ARGS_CAP ? text.slice(0, ARGS_CAP) : text;
 }
 
 function rowOf(row) {
@@ -43,8 +81,9 @@ function rowOf(row) {
 		// The ledger keeps the original text on purpose (the panel shows the real command,
 		// and revert/diff depend on it), but an export leaves the machine — it is the one
 		// path where a credential in a command must not survive (audit 2026-11-18).
-		argsSummary: redactText(row?.argsSummary ?? ''),
+		argsSummary: redactText(fullArgsOf(row)),
 		reason: redactText(row?.reason ?? ''),
+		ruleRef: row?.ruleRef ?? '',
 	};
 }
 
@@ -58,8 +97,19 @@ export function toCsv(rows) {
 	return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
-export function toJson(rows) {
-	return JSON.stringify({ version: 1, fields: EXPORT_FIELDS, rows: (rows ?? []).map(rowOf) }, null, 2);
+export function toJson(rows, extra) {
+	const doc = { version: 1, fields: EXPORT_FIELDS, rows: (rows ?? []).map(rowOf) };
+	// Only the rule texts this export actually references: an archive that carries every rule
+	// version ever seen would be mostly unrelated history.
+	const texts = extra?.ruleTexts;
+	if (texts !== null && typeof texts === 'object') {
+		const used = {};
+		for (const row of doc.rows) {
+			if (row.ruleRef !== '' && texts[row.ruleRef] !== undefined) used[row.ruleRef] = texts[row.ruleRef];
+		}
+		if (Object.keys(used).length > 0) doc.ruleTexts = used;
+	}
+	return JSON.stringify(doc, null, 2);
 }
 
 /** A filename-safe slug: letters, digits and CJK survive, everything else becomes '-'. */
