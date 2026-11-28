@@ -1,7 +1,7 @@
 import { assertEqual, assertTrue, freshRoot } from './helpers.mjs';
 import { join } from 'node:path';
-import { readFile } from 'node:fs/promises';
-import { ruleFileFor, workspaceKeyOf, createRuleTexts, refForRule } from '../src/ruleFiles.js';
+import { readFile, writeFile } from 'node:fs/promises';
+import { ruleFileFor, workspaceKeyOf, createRuleTexts, refForRule, defaultRuleFileText, sameRuleContent, enableWorkspaceRules, disableWorkspaceRules } from '../src/ruleFiles.js';
 import { parseRules } from '../src/rules.js';
 
 export const cases = [
@@ -38,6 +38,47 @@ export const cases = [
 			await box.flush();
 			const raw = JSON.parse(await readFile(join(root, 'rule-texts.json'), 'utf8'));
 			assertEqual(Object.keys(raw.entries).length, 2, '落盘也是两条');
+		},
+	},
+	{
+		name: '工作区开关：开启复制默认配置，关闭时没改过就删',
+		async fn() {
+			const root = await freshRoot('wsrules');
+			const path = join(root, 'rules.abcd1234.yml');
+			const builtins = [{ id: 'listPlugins', match: { tools: ['plugin_manager'], params: { action: ['list_plugins'] } }, action: 'allow', reason: 'builtin.listPlugins' }];
+			const on = await enableWorkspaceRules(path, builtins);
+			assertEqual(on.created, true, '第一次开启会创建文件');
+			const text = await readFile(path, 'utf8');
+			assertTrue(text.includes('plugin_manager'), '默认内容来自内置规则: ' + text.slice(0, 120));
+			assertEqual(parseRules(text).error, undefined, '生成的文件必须能被自己解析');
+			assertEqual((await enableWorkspaceRules(path, builtins)).created, false, '再开一次不覆盖');
+			const off = await disableWorkspaceRules(path, builtins);
+			assertEqual(off.removed, true, '没改过就直接删');
+		},
+	},
+	{
+		name: '工作区开关：改过的文件关闭时保留',
+		async fn() {
+			const root = await freshRoot('wsrules2');
+			const path = join(root, 'rules.efgh5678.yml');
+			const builtins = [{ id: 'listPlugins', match: { tools: ['plugin_manager'], params: { action: ['list_plugins'] } }, action: 'allow', reason: 'builtin.listPlugins' }];
+			await enableWorkspaceRules(path, builtins);
+			// 改一条理由
+			await writeFile(path, (await readFile(path, 'utf8')).replace('builtin.listPlugins', '我自己写的理由'), 'utf8');
+			const off = await disableWorkspaceRules(path, builtins);
+			assertEqual(off.removed, false, '改过的不删');
+			assertEqual(off.kept, true);
+			assertTrue((await readFile(path, 'utf8')).includes('我自己写的理由'), '内容还在');
+		},
+	},
+	{
+		name: '工作区开关：内容比较忽略空白与注释，但清空算改过',
+		fn() {
+			const a = 'version: 1\nrules:\n  - match:\n      tools: [x]\n    action: allow\n    reason: y\n';
+			const b = '# 加了一行注释\nversion: 1\n\nrules:\n  - match:\n      tools: [x]\n    action: allow\n    reason: y\n';
+			assertEqual(sameRuleContent(a, b), true, '注释与空行不算改动');
+			assertEqual(sameRuleContent(a, 'version: 1\nrules: []\n'), false, '清空所有规则算改过');
+			assertEqual(sameRuleContent(a, '这不是 yaml'), false, '解析不了就绝不相等');
 		},
 	},
 	{

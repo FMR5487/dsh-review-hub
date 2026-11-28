@@ -4,6 +4,9 @@
  */
 import { appendFile, readFile } from 'node:fs/promises';
 import { toCsv, toJson, fileName } from './export.js';
+import { builtinRules } from './builtinRules.js';
+import { disableWorkspaceRules, enableWorkspaceRules, readRuleFile, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
+import { parseRules } from './rules.js';
 import { redactText } from './evidence.js';
 import { computeDiff } from './diff.js';
 import { splitRoute } from './store.js';
@@ -11,6 +14,7 @@ import { replayOf, systemPromptFor } from './review.js';
 
 export const ROUTE_PREFIX = '/api/review-hub';
 export const ROUTES = Object.freeze({
+	workspaceRules: ROUTE_PREFIX + '/workspace-rules',
 	health: ROUTE_PREFIX + '/health',
 	entries: ROUTE_PREFIX + '/entries',
 	stats: ROUTE_PREFIX + '/stats',
@@ -745,6 +749,48 @@ export function createRoutes(deps) {
 				const ignored = ignoredFields(body);
 				const written = await store.writeSettings(body);
 				sendJson(res, 200, ignored.length === 0 ? project(written) : Object.assign(project(written), { ignored }));
+			}, ['GET', 'HEAD', 'POST']),
+		},
+		{
+			// The per-workspace rule switch. The FILE is the state: it exists, the workspace has its
+			// own rules. That is why there is no boolean to keep in sync with it — and why turning it
+			// off deletes the file rather than remembering "off" somewhere else.
+			kind: 'exact',
+			path: ROUTES.workspaceRules,
+			handler: guard(async (req, res) => {
+				const url = urlOf(req);
+				const workspace = url.searchParams.get('workspace') ?? '';
+				const key = workspaceKeyOf(workspace);
+				if (key === '') {
+					sendJson(res, 200, { ok: false, reason: 'no-workspace' });
+					return;
+				}
+				const path = ruleFileFor(store.root, key, true);
+				const builtins = builtinRules();
+				if (req.method !== 'POST') {
+					const text = await readRuleFile(path);
+					const parsed = text === '' ? { rules: [] } : parseRules(text);
+					sendJson(res, 200, {
+						ok: true,
+						enabled: text !== '',
+						path: path,
+						rules: parsed.error === undefined ? parsed.rules.length : 0,
+						error: parsed.error ?? '',
+					});
+					return;
+				}
+				const body = await readBody(req);
+				if (body?.enable === true) {
+					const outcome = await enableWorkspaceRules(path, builtins);
+					sendJson(res, 200, { ok: true, enabled: true, created: outcome.created });
+					return;
+				}
+				if (body?.enable === false) {
+					const outcome = await disableWorkspaceRules(path, builtins);
+					sendJson(res, 200, { ok: true, enabled: !outcome.removed, removed: outcome.removed, kept: outcome.kept });
+					return;
+				}
+				sendJson(res, 400, { ok: false, reason: 'bad-request' });
 			}, ['GET', 'HEAD', 'POST']),
 		},
 		{

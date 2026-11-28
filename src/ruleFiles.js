@@ -9,9 +9,9 @@
  * only ever carries `ruleRef`, a short string. Exporters, the panel and every existing test see
  * exactly the same document they saw before.
  */
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
-import { canonicalRule, ruleHashOf } from './rules.js';
+import { canonicalRule, parseRules, ruleHashOf } from './rules.js';
 
 /** The rule file a session should use, or '' when the feature is off. */
 export function ruleFileFor(root, workspaceKey, enabled) {
@@ -130,4 +130,80 @@ export function refForRule(rule, builtinName) {
 export function textForRule(rule, builtinName) {
 	const withReason = typeof builtinName === 'string' && builtinName !== '' ? false : true;
 	return canonicalRule(rule, withReason);
+}
+
+/**
+ * The text a workspace file starts from: the built-in defaults, not the current global file.
+ *
+ * Copying the global file would freeze whatever it happened to say that day — a workspace
+ * opened today would silently ignore rules added tomorrow, and its owner would have no way to
+ * tell that from "rules I never wrote". The defaults are a known starting point; the global
+ * file is someone's current opinion.
+ */
+export function defaultRuleFileText(builtinRules) {
+	const list = Array.isArray(builtinRules) ? builtinRules : [];
+	const lines = [
+		'# 明镜规则文件 —— 命中的调用直接放行，不送 AI，但仍记进台账。',
+		'# 文件存在即生效；删掉它，这个工作区就回到全局规则。',
+		'# 可写字段：match.tools / match.params / action(allow|ask|deny) / reason',
+		'version: 1',
+		'rules:',
+	];
+	for (const rule of list) {
+		const tools = (rule.match?.tools ?? []).join(', ');
+		lines.push('  - match:');
+		lines.push('      tools: [' + tools + ']');
+		const params = rule.match?.params ?? {};
+		const keys = Object.keys(params);
+		if (keys.length > 0) {
+			lines.push('      params:');
+			for (const key of keys) lines.push('        ' + key + ': [' + (params[key] ?? []).join(', ') + ']');
+		}
+		lines.push('    action: ' + String(rule.action ?? 'allow'));
+		lines.push('    reason: ' + String(rule.reason ?? 'builtin.' + rule.id));
+	}
+	return lines.join('\n') + '\n';
+}
+
+/** Do these two rule files say the same thing? Formatting and comments do not count. */
+export function sameRuleContent(left, right) {
+	const a = parseRules(String(left ?? ''));
+	const b = parseRules(String(right ?? ''));
+	if (a.error !== undefined || b.error !== undefined) {
+		// A file that cannot be parsed is never "the same as" anything: deleting it would destroy
+		// something nobody could read back.
+		return false;
+	}
+	return JSON.stringify(a.rules) === JSON.stringify(b.rules);
+}
+
+/**
+ * Turn the per-workspace switch on: write the default file if there is none.
+ * Returns what happened so the panel can say it.
+ */
+export async function enableWorkspaceRules(path, builtinRules) {
+	const existing = await readRuleFile(path);
+	if (existing !== '') return { created: false, path };
+	await mkdir(dirname(path), { recursive: true });
+	await writeFile(path, defaultRuleFileText(builtinRules), 'utf8');
+	return { created: true, path };
+}
+
+/**
+ * Turn it off: delete the file, but only when nothing in it was edited.
+ *
+ * A file that was edited stays: "I cleared every rule" and "I never touched this" are two
+ * different intentions, and only the second one is safe to undo silently.
+ */
+export async function disableWorkspaceRules(path, builtinRules) {
+	const existing = await readRuleFile(path);
+	if (existing === '') return { removed: false, kept: false, path };
+	const pristine = sameRuleContent(existing, defaultRuleFileText(builtinRules));
+	if (pristine === false) return { removed: false, kept: true, path };
+	try {
+		await unlink(path);
+	} catch {
+		return { removed: false, kept: true, path };
+	}
+	return { removed: true, kept: false, path };
 }

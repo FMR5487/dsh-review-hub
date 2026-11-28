@@ -906,6 +906,10 @@ async function answerer(request, next) {
 		if (ctxGiven.redactions > 0) finished.ctxRedactions = ctxGiven.redactions;
 	}
 	if (envGiven !== '') finished.envChars = envGiven.length;
+	// Which workspace this row was decided in. The rules panel needs it to address the right
+	// file, and it is cheaper to record once per row than to re-derive from events later.
+	const rowCwd = workingDirectoryOf(events);
+	if (rowCwd !== '') finished.cwd = rowCwd.slice(0, 400);
 	if (memoryCount !== undefined) finished.memoryCount = memoryCount;
 	// Visible merge evidence: the panel says "同类合并" only when a knob was cut.
 	if (fpInfo !== undefined && fpInfo.mode === 'normalized') {

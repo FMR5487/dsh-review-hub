@@ -168,6 +168,11 @@ window.__ModuleLoader__.load({
       'setting.rulesEnabled': '启用规则引擎',
       'setting.rulesEnabledNote': '用 rules.yml 描述「什么不必问」：命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。文件在 ~/.dsh/storages/review-hub/ 下，工作区可在同目录放一份 rules.<指纹>.yml 覆盖它（文件存在即生效）',
       'builtin.listPlugins': '只读列出插件，不改变宿主状态',
+      'setting.workspaceRules': '使用工作区独立规则',
+      'setting.workspaceRulesNote': '为这个工作区单独放一份规则文件。开启后在同一工作区新建会话将默认启用；已经打开的会话不受影响。文件：{path}',
+      'setting.workspaceRulesOn': '为这个工作区开启',
+      'setting.workspaceRulesOff': '关闭（没改过会删掉文件）',
+      'setting.workspaceUnknown': '这个会话还没有审批记录，暂时不知道它的工作区',
       'chip.rule': '规则放行',
       'chip.ruleDeny': '规则拒绝',
       'chip.ruleAsk': '规则要求询问',
@@ -530,6 +535,11 @@ window.__ModuleLoader__.load({
       'setting.rulesEnabled': 'Enable the rule engine',
       'setting.rulesEnabledNote': 'Describe "what needs no asking" in rules.yml: a matching call is allowed outright — no AI, no interruption — and still recorded. The file lives in ~/.dsh/storages/review-hub/; a workspace may override it with rules.<fingerprint>.yml in the same folder (the file existing is the switch)',
       'builtin.listPlugins': 'read-only plugin listing; changes nothing on the host',
+      'setting.workspaceRules': 'Use a rule file for this workspace',
+      'setting.workspaceRulesNote': 'Keep a separate rule file for this workspace. New sessions in it will start with this on; sessions already open are unaffected. File: {path}',
+      'setting.workspaceRulesOn': 'Turn on for this workspace',
+      'setting.workspaceRulesOff': 'Turn off (the file is deleted if unedited)',
+      'setting.workspaceUnknown': 'No approvals recorded in this session yet, so its workspace is unknown',
       'chip.rule': 'rule allowed',
       'chip.ruleDeny': 'rule denied',
       'chip.ruleAsk': 'rule asks',
@@ -4583,6 +4593,19 @@ window.__ModuleLoader__.load({
         row('fileFingerprint', t('setting.fileFingerprint'), t('setting.fileFingerprintNote'), config.fileFingerprint === true, flip('fileFingerprint')),
         h('div', { className: 'ah-section', key: 'sec-rules' }, t('setting.secRules')),
         row('rulesEnabled', t('setting.rulesEnabled'), t('setting.rulesEnabledNote'), config.rulesEnabled === true, flip('rulesEnabled')),
+        // The per-workspace switch is a FILE, not a stored boolean: it only makes sense when the
+        // panel knows which workspace this session is in, which comes from its newest ledger row.
+        workspace === ''
+          ? h('div', { className: 'ah-hint', key: 'ws-none' }, t('setting.workspaceUnknown'))
+          : h('div', { className: 'ah-row ah-settings-row', key: 'ws-rules' },
+            h('div', { className: 'ah-settings-label' }, t('setting.workspaceRules')),
+            h('div', { className: 'ah-settings-note' }, t('setting.workspaceRulesNote', { path: workspace })),
+            h('button', {
+              type: 'button',
+              className: 'ah-btn',
+              key: 'ws-toggle',
+              onClick: function () { void toggleWorkspaceRules(workspaceEnabled !== true); },
+            }, t(workspaceEnabled === true ? 'setting.workspaceRulesOff' : 'setting.workspaceRulesOn'))),
         h('div', { className: 'ah-section', key: 'sec-card' }, t('setting.secCard')),
         row('autoExpandDescription', t('setting.autoExpand'), t('setting.autoExpandNote'), config.autoExpandDescription === true, flip('autoExpandDescription')),
         row('hideKnobs', t('setting.hideKnobs'), t('setting.hideKnobsNote'), config.hideKnobs !== false, flip('hideKnobs')),
@@ -5405,6 +5428,34 @@ window.__ModuleLoader__.load({
       // Fetched once on mount and again when the group is opened, never on a timer.
       const tallyState = React.useState(null);
       const tally = tallyState[0];
+      // Which workspace this session is in: the newest ledger row carries it. A session with no
+      // rows yet simply has no workspace to offer, and the switch says so instead of guessing.
+      const workspace = (function () {
+        const rows = Array.isArray(view.rows) ? view.rows : [];
+        for (const row of rows) {
+          if (row !== null && typeof row.cwd === 'string' && row.cwd !== '') return row.cwd;
+        }
+        return '';
+      })();
+      const wsState = React.useState({ enabled: false, loaded: false });
+      const workspaceState = wsState[0];
+      const setWorkspaceState = wsState[1];
+      const workspaceEnabled = workspaceState.enabled;
+      const refreshWorkspaceRules = function () {
+        if (workspace === '') { setWorkspaceState({ enabled: false, loaded: true }); return; }
+        void api('/workspace-rules?workspace=' + encodeURIComponent(workspace))
+          .then(function (body) { setWorkspaceState({ enabled: body?.enabled === true, loaded: true }); })
+          .catch(function () { setWorkspaceState({ enabled: false, loaded: true }); });
+      };
+      const toggleWorkspaceRules = function (next) {
+        if (workspace === '') return;
+        void api('/workspace-rules', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enable: next }),
+        }).then(function () { refreshWorkspaceRules(); }).catch(function () { refreshWorkspaceRules(); });
+      };
+      React.useEffect(function () { refreshWorkspaceRules(); }, [workspace]);
       const setTally = tallyState[1];
       const loadTally = function () {
         api('/stats?all=1').then(function (body) {
