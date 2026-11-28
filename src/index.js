@@ -51,6 +51,8 @@ const ARGS_TEXT_MAX = 4000;
 const HUMAN_MIN_MS = 300;
 
 let activeStore;
+	/** The host's session service, if this host has one: gives a session's workspace. */
+	let sessionsService;
 let activeReviewer;
 /** Rule texts for the ledger's `ruleRef`; created with the store root in apply(). */
 let ruleTexts;
@@ -487,9 +489,27 @@ async function decideMemory(store, sessionId, fp, settings) {
  * a rule file must never be able to break an approval. A broken file is reported through the
  * settings panel (the parse error is kept on `lastRuleError`), not thrown into the chain.
  */
+/**
+ * The workspace of one session, straight from the host's own record.
+ *
+ * Cheaper and more accurate than deriving it from the ledger: the header exists from the first
+ * moment, while a ledger row only carries a workspace once an approval has happened.
+ */
+function workspaceOfSession(sessionId) {
+	const id = typeof sessionId === 'string' ? sessionId : '';
+	if (id === '' || sessionsService === undefined) return '';
+	try {
+		const session = sessionsService.get(id);
+		const cwd = session?.header?.cwd;
+		return typeof cwd === 'string' ? cwd : '';
+	} catch {
+		return '';
+	}
+}
+
 async function rulesForSession(sessionId, events, settings) {
 	if (settings?.rulesEnabled !== true || activeStore === undefined) return { rules: [], error: '', builtins: [] };
-	const cwd = workingDirectoryOf(events);
+	const cwd = workspaceOfSession(sessionId) || workingDirectoryOf(events);
 	const key = workspaceKeyOf(cwd);
 	const path = ruleFileFor(activeStore.root, key, true);
 	const text = await readRuleFile(path);
@@ -1035,6 +1055,12 @@ export function apply(ctx, rawConfig = {}) {
 	ctx.inject(['agents'], (scoped) => {
 		agentsService = scoped?.agents;
 	});
+	// Optional: the session service carries each session's own header, and the header records the
+	// workspace. Injected rather than read off `ctx`, because an undeclared service read throws —
+	// and a host without it must degrade to "workspace unknown", not fail to mount.
+	ctx.inject(['sessions'], (scoped) => {
+		sessionsService = scoped?.sessions;
+	});
 
 	ctx.inject(['llm'], (scoped) => {
 		llmService = scoped?.llm;
@@ -1126,6 +1152,8 @@ export function apply(ctx, rawConfig = {}) {
 			agentFor: resolveAgent,
 			/** A human label for "another session": the aggregate row names it. */
 			titleFor: (sessionId) => titleOfSession(resolveAgent(sessionId)),
+			/** The workspace of a session: the host's header first, the ledger only as a fallback. */
+			workspaceOf: (sessionId) => workspaceOfSession(sessionId),
 			/** Rule texts referenced by these rows: an export carries its own evidence. */
 			ruleTexts: async (rows) => (ruleTexts === undefined ? {} : ruleTexts.pickup((rows ?? []).map((row) => row?.ruleRef).filter((ref) => typeof ref === 'string' && ref !== ''))),
 			version: VERSION,

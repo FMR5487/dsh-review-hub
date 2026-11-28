@@ -759,7 +759,10 @@ export function createRoutes(deps) {
 			path: ROUTES.workspaceRules,
 			handler: guard(async (req, res) => {
 				const url = urlOf(req);
-				const workspace = url.searchParams.get('workspace') ?? '';
+				// `session` is what the panel actually knows. The host's own header answers immediately;
+				// a session whose header the host will not give falls back to its newest ledger row.
+				const sessionId = url.searchParams.get('session') ?? '';
+				const workspace = url.searchParams.get('workspace') || (typeof deps.workspaceOf === 'function' ? deps.workspaceOf(sessionId) : '');
 				const key = workspaceKeyOf(workspace);
 				if (key === '') {
 					sendJson(res, 200, { ok: false, reason: 'no-workspace' });
@@ -774,6 +777,8 @@ export function createRoutes(deps) {
 						ok: true,
 						enabled: text !== '',
 						path: path,
+						// Sent back so the panel can show the real path instead of what it guessed.
+						workspace: workspace,
 						rules: parsed.error === undefined ? parsed.rules.length : 0,
 						error: parsed.error ?? '',
 					});

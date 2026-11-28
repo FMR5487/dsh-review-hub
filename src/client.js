@@ -4373,17 +4373,22 @@ window.__ModuleLoader__.load({
       const exportScope = scope[0];
       // Which workspace this session is in: its newest ledger row carries it. A session with no
       // rows yet has no workspace to offer, and the switch says so instead of guessing.
-      const workspace = (function () {
+      // Ask by SESSION: the host's own header carries the workspace from the first moment, while a
+      // ledger row only gets one after an approval. The newest row is a fallback for hosts whose
+      // header the plugin cannot read.
+      const ownSession = typeof view.sessionId === 'string' ? view.sessionId : '';
+      const ledgerWorkspace = (function () {
         const rows = Array.isArray(view.rows) ? view.rows : [];
         for (const item of rows) {
           if (item !== null && typeof item.cwd === 'string' && item.cwd !== '') return item.cwd;
         }
         return '';
       })();
-      const wsState = React.useState({ enabled: false, loaded: false });
+      const wsState = React.useState({ enabled: false, loaded: false, workspace: '' });
       const workspaceState = wsState[0];
       const setWorkspaceState = wsState[1];
       const workspaceEnabled = workspaceState.enabled;
+      const workspace = workspaceState.workspace || ledgerWorkspace;
       const toggleWorkspaceRules = function (next) {
         if (workspace === '') return;
         void api('/workspace-rules', {
@@ -4393,17 +4398,19 @@ window.__ModuleLoader__.load({
         }).catch(function () { /* the refresh below reports the real state either way */ }).then(function () {
           return api('/workspace-rules?workspace=' + encodeURIComponent(workspace));
         }).then(function (body) {
-          setWorkspaceState({ enabled: body?.enabled === true, loaded: true });
+          setWorkspaceState({ enabled: body?.enabled === true, loaded: true, workspace: workspace });
         }).catch(function () {
           setWorkspaceState({ enabled: false, loaded: true });
         });
       };
       React.useEffect(function () {
-        if (workspace === '') { setWorkspaceState({ enabled: false, loaded: true }); return; }
-        void api('/workspace-rules?workspace=' + encodeURIComponent(workspace))
-          .then(function (body) { setWorkspaceState({ enabled: body?.enabled === true, loaded: true }); })
-          .catch(function () { setWorkspaceState({ enabled: false, loaded: true }); });
-      }, [workspace]);
+        const query = ownSession !== '' ? '?session=' + encodeURIComponent(ownSession) : (ledgerWorkspace !== '' ? '?workspace=' + encodeURIComponent(ledgerWorkspace) : '');
+        void api('/workspace-rules' + query)
+          .then(function (body) {
+            setWorkspaceState({ enabled: body?.enabled === true, loaded: true, workspace: typeof body?.workspace === 'string' ? body.workspace : '' });
+          })
+          .catch(function () { setWorkspaceState({ enabled: false, loaded: true, workspace: '' }); });
+      }, [ownSession, ledgerWorkspace]);
       const setExportScope = scope[1];
 
       React.useEffect(function () {
