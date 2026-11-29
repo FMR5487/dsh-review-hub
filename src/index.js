@@ -22,7 +22,7 @@ import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute }
 import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isUnjudgedTool, toolsPolicyOf } from './policy.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
-import { BUILTIN_RULES } from './builtinRules.js';
+import { BUILTIN_RULES, builtinRules } from './builtinRules.js';
 import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
 import { classifyAgent, clampByAgent } from './agentPolicy.js';
 import { argumentKeysOf, evidenceFor, eventsOf, parseEscalation, redactText, toolBriefOf } from './evidence.js';
@@ -268,6 +268,22 @@ export function isGitDir(dir) {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * The settings one session should actually use.
+ *
+ * A session that keeps its own snapshot replaces the global value for every field that snapshot
+ * carries — and only those: a field it never mentioned still follows the global, so adding a
+ * setting later does not silently pin every existing session to a stale default.
+ */
+export function settingsForSession(settings, sessionId) {
+	const id = typeof sessionId === 'string' ? sessionId : '';
+	const table = settings === null || settings === undefined ? undefined : settings.sessionLocal;
+	if (id === '' || table === null || typeof table !== 'object') return settings;
+	const own = table[id];
+	if (own === null || typeof own !== 'object') return settings;
+	return { ...settings, ...own };
 }
 
 export function settingForSession(settings, sessionId, field, localField) {
@@ -562,7 +578,9 @@ async function answerer(request, next) {
 	const sessionId = sessionOf(request);
 	const toolName = typeof request?.toolName === 'string' ? request.toolName : '';
 	const callId = typeof request?.callId === 'string' && request.callId !== '' ? request.callId : undefined;
-	const settings = syncSettings();
+	// A session that keeps its own snapshot overrides the global values it carries. Resolved once
+	// here, so every downstream reader (memory, rules, the reviewer) sees one consistent view.
+	const settings = settingsForSession(syncSettings(), sessionId);
 	const store = activeStore;
 
 	const events = eventsOf(request);
@@ -1002,7 +1020,11 @@ export function apply(ctx, rawConfig = {}) {
 			ensureGlobalRuleFile(store.root, builtinRules()),
 			ensureExampleRuleFile(store.root),
 		]);
-	}).catch(function () { /* storage may be read-only; every caller already degrades */ });
+	}).catch(function (error) {
+		// Still not fatal — a read-only storage must not stop the plugin. But silence is what made
+		// the first version of this look like "the feature does not work".
+		console.log('review-hub: rule starter files not written: ' + String(error && error.message ? error.message : error));
+	});
 
 	// The write-ahead snapshot rides the tool waterfall — the only place the
 	// before-content still exists. It observes and never decides: every branch must

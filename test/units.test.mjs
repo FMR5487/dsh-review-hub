@@ -1,4 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
+import { readFileSync } from 'node:fs';
 import { EXPORT_FIELDS } from '../src/export.js';
 import { hardRisk, normalizeArgs, tierOf, classify, stricterTier, commandText } from '../src/policy.js';
 import { classifyAgent, clampByAgent } from '../src/agentPolicy.js';
@@ -194,6 +195,30 @@ export const cases = [
 			assertTrue(csv.indexOf('\r\n') > 0, 'CRLF');
 			assertTrue(csv.indexOf('"echo ""a,b"""') > 0, '引号与逗号按 RFC4180 转义');
 			assertTrue(csv.indexOf('decidedBy') > 0, '表头含归属列');
+		},
+	},
+	{
+		name: 'index: apply() 里用到的每个符号都已导入（未被捕获的 ReferenceError 会静默失效）',
+		fn() {
+			// `ensureGlobalRuleFile(store.root, builtinRules())` referenced `builtinRules` while only
+			// `BUILTIN_RULES` was imported. The call sat inside a `.catch`, so the ReferenceError was
+			// swallowed and the starter files simply never appeared — no error, no log, no clue.
+			const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+			const importBlock = source.slice(0, source.indexOf('export const name'));
+			const imported = new Set();
+			for (const match of importBlock.matchAll(/import\s*\{([^}]+)\}\s*from/g)) {
+				for (const part of match[1].split(',')) {
+					const name = part.trim().split(/\s+as\s+/).pop();
+					if (name !== '') imported.add(name);
+				}
+			}
+			assertTrue(imported.has('builtinRules'), 'builtinRules 必须被导入');
+			assertTrue(imported.has('BUILTIN_RULES'), 'BUILTIN_RULES 必须被导入');
+			// Every local function the starter-file block calls must exist in its imports.
+			const block = source.slice(source.indexOf('rule starter files') - 600, source.indexOf('rule starter files') + 40);
+			for (const name of ['ensureGlobalRuleFile', 'ensureExampleRuleFile']) {
+				assertTrue(block.includes(name) === false || imported.has(name), name + ' 被调用但没导入');
+			}
 		},
 	},
 	{

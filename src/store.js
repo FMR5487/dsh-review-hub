@@ -141,6 +141,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	 * session's own lane" — so an empty value must never be normalized away.
 	 */
 	reviewerModelLocal: Object.freeze({}),
+	/** sessionId -> patch of the three groups this session keeps to itself. */
+	sessionLocal: Object.freeze({}),
 	clearEnabled: false,
 	maxEntriesPerSession: ENTRIES_PER_SESSION,
 	pollMs: 1000,
@@ -299,6 +301,7 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 		agentPolicy: { ...DEFAULT_SETTINGS.agentPolicy, ...(base?.agentPolicy ?? {}) },
 		hintMs: { ...DEFAULT_SETTINGS.hintMs, ...(base?.hintMs ?? {}) },
 		reviewerModelLocal: { ...(base?.reviewerModelLocal ?? {}) },
+		sessionLocal: { ...(base?.sessionLocal ?? {}) },
 		aiEnabledLocal: { ...(base?.aiEnabledLocal ?? {}) },
 		aiContextLocal: { ...(base?.aiContextLocal ?? {}) },
 		aiToolBriefLocal: { ...(base?.aiToolBriefLocal ?? {}) },
@@ -307,6 +310,18 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	// String settings need their own branch: the boolean loop and the numeric bounds both
 	// ignore them, so without this they would be silently dropped on save.
 	if (typeof patch.promptAppend === 'string') next.promptAppend = patch.promptAppend.slice(0, 2000);
+	// The per-session snapshot. Each session's entry is clamped by the same code that clamps a
+	// global patch, so a session cannot store a value a global write would reject.
+	if (patch.sessionLocal !== null && typeof patch.sessionLocal === 'object' && Array.isArray(patch.sessionLocal) === false) {
+		const merged = { ...(base?.sessionLocal ?? {}) };
+		for (const [id, value] of Object.entries(patch.sessionLocal)) {
+			if (typeof id !== 'string' || id === '') continue;
+			if (value === null || value === undefined) { delete merged[id]; continue; }
+			if (typeof value !== 'object' || Array.isArray(value)) continue;
+			merged[id] = clampSettings(value, DEFAULT_SETTINGS);
+		}
+		next.sessionLocal = merged;
+	}
 	// Any short BCP-47-ish tag is allowed, so a language nobody hard-coded still works.
 	const langOk = (value) => value === '' || (typeof value === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/.test(value));
 	if (langOk(patch.reviewerLocale)) next.reviewerLocale = patch.reviewerLocale;
