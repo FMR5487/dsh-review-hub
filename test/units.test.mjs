@@ -6,7 +6,7 @@ import { classifyAgent, clampByAgent } from '../src/agentPolicy.js';
 import { fingerprint, fingerprintOf, normalizeFingerprintArgs, KNOB_KEYS, EXACT_TOOLS, shrinkPaths, memoryKey } from '../src/store.js';
 import { toCsv, toJson } from '../src/export.js';
 import { evidenceFor, eventsOf, callIdMatches } from '../src/evidence.js';
-import { routeOf } from '../src/index.js';
+import { routeOf, settingsForSession } from '../src/index.js';
 import { ignoredFields } from '../src/routes.js';
 import { clampSettings } from '../src/store.js';
 
@@ -219,6 +219,31 @@ export const cases = [
 			for (const name of ['ensureGlobalRuleFile', 'ensureExampleRuleFile']) {
 				assertTrue(block.includes(name) === false || imported.has(name), name + ' 被调用但没导入');
 			}
+		},
+	},
+	{
+		name: '会话设置：只覆盖快照里写过的字段，其余跟随全局',
+		fn() {
+			const global = { aiEnabled: true, rulesEnabled: false, threshold: 3, memoryEnabled: true };
+			const settings = Object.assign({}, global, { sessionLocal: { 'session-a': { rulesEnabled: true } } });
+			const a = settingsForSession(settings, 'session-a');
+			assertEqual(a.rulesEnabled, true, '快照里有的字段用快照');
+			// A field the snapshot never mentions must still follow the global: otherwise adding a
+			// setting later would pin every existing session to whatever default it happened to have.
+			assertEqual(a.aiEnabled, true, '未提及的字段跟随全局');
+			assertEqual(a.threshold, 3, '未提及的数值也跟随全局');
+			assertEqual(settingsForSession(settings, 'session-b').rulesEnabled, false, '别的会话不受影响');
+			assertEqual(settingsForSession(settings, '').rulesEnabled, false, '空 id 回全局');
+			assertEqual(settingsForSession(global, 'session-a'), global, '没有这张表就原样返回');
+		},
+	},
+	{
+		name: '会话设置：快照被 clamp 成合法设置，存不进越界值',
+		fn() {
+			const out = clampSettings({ sessionLocal: { s1: { threshold: 999, rulesEnabled: true } } });
+			assertEqual(out.sessionLocal.s1.rulesEnabled, true);
+			assertTrue(out.sessionLocal.s1.threshold <= 5, '越界数值要被夹回: ' + out.sessionLocal.s1.threshold);
+			assertEqual(clampSettings({ sessionLocal: { s1: null } }).sessionLocal.s1, undefined, 'null 表示删除');
 		},
 	},
 	{

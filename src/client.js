@@ -305,7 +305,7 @@ window.__ModuleLoader__.load({
       'config.modelAuto': '跟随会话（默认）',
       'config.modelEmpty': '还没观察到可用车道，先手填 provider/model',
       'config.modelLocal': '不与其他会话同步',
-      'config.modelLocalNote': '开启后本会话的AI审批设置将独立于其他会话',
+      'config.modelLocalNote': '开启后，下面的 AI 审批、自动放行、规则引擎三组设置只对这一条会话生效，其他会话不受影响。\n关闭时本会话回到全局设置；会话里的那份副本会被丢弃。',
       'setting.secAi': 'AI 审批',
       'setting.tokens': '一条审批约需 {min}~{max} Token（估算，随下面开关变化）',
       'setting.aiContext': '上下文增强审批',
@@ -686,7 +686,7 @@ window.__ModuleLoader__.load({
       'config.modelAuto': 'Follow the session (default)',
       'config.modelEmpty': 'No lane seen yet — type provider/model',
       'config.modelLocal': 'Do not follow other sessions',
-      'config.modelLocalNote': 'When on, this session keeps its own AI review settings instead of following the others',
+      'config.modelLocalNote': 'While on, the three groups below — AI review, auto-pass and the rule engine — apply to this session only.\nTurning it off returns the session to the global settings and drops its own copy.',
       'setting.secAi': 'AI review',
       'setting.tokens': 'One review costs about {min}~{max} tokens (estimate; follows the switches below)',
       'setting.aiContext': 'Context-enhanced review',
@@ -3522,6 +3522,7 @@ window.__ModuleLoader__.load({
       '.ah-settings-stack{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0}',
       // One group = a heading you can click, and a body indented behind a hairline. The line is
       // what makes "these rows belong together" visible without adding another border.
+      '.ah-session-pin{margin-bottom:6px;padding:4px 2px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group:first-child{border-top:0}',
       '.ah-group + .ah-group{border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
@@ -4481,13 +4482,37 @@ window.__ModuleLoader__.load({
         return function () { clearTimeout(timer); };
       }, [memoryArmed]);
 
-      const config = isPlainObject(view.config) ? view.config : {};
+      const rawConfig = isPlainObject(view.config) ? view.config : {};
+      /**
+       * The values this panel shows and edits.
+       *
+       * While a session keeps its own snapshot, that snapshot is laid over the globals here and
+       * nowhere else: every row below reads `config` and never has to know which mode it is in.
+       * One binding instead of three hundred call sites — and the earlier attempt to rewrite the
+       * call sites one by one is exactly what broke this file twice.
+       */
+      const sessionTable = isPlainObject(rawConfig.sessionLocal) ? rawConfig.sessionLocal : {};
+      const localPinned = typeof sid === 'string' && sid !== '' && isPlainObject(sessionTable[sid]);
+      const config = localPinned === true ? Object.assign({}, rawConfig, sessionTable[sid]) : rawConfig;
 
+      /**
+       * Write a patch where it belongs: into this session's snapshot while pinned, into the
+       * global settings otherwise. The server clamps a snapshot entry exactly like a global one.
+       */
+      const writeScoped = async function (patch) {
+        if (localPinned !== true || typeof sid !== 'string' || sid === '') { await saveConfig(patch); return; }
+        const table = Object.assign({}, sessionTable);
+        table[sid] = Object.assign({}, sessionTable[sid], patch);
+        await saveConfig({ sessionLocal: table });
+      };
       const flip = function (field) {
         return async function () {
           setStatus('saving');
           try {
-            await saveConfig(Object.assign({}, config, { [field]: config[field] !== true }));
+            // While pinned the change belongs to this session's snapshot; the global switch keeps
+            // its own value, which is the whole point of the pin.
+            const patch = { [field]: config[field] !== true };
+            await writeScoped(patch);
             setStatus('saved');
           } catch (error) {
             setStatus('failed');
@@ -4498,7 +4523,7 @@ window.__ModuleLoader__.load({
       const savePatch = async function (patch) {
         setStatus('saving');
         try {
-          await saveConfig(Object.assign({}, config, patch));
+          await writeScoped(patch);
           setStatus('saved');
         } catch (error) {
           setStatus('failed');
@@ -4533,9 +4558,8 @@ window.__ModuleLoader__.load({
       const sid = props !== null && props !== undefined && typeof props.sessionId === 'string' && props.sessionId !== ''
         ? props.sessionId
         : view.sessionId;
-      const localTable = isPlainObject(config.reviewerModelLocal) ? config.reviewerModelLocal : {};
-      const localPinned = typeof sid === 'string' && sid !== '' && Object.prototype.hasOwnProperty.call(localTable, sid);
-      const localValue = localPinned === true && typeof localTable[sid] === 'string' ? localTable[sid] : '';
+      const localTable = isPlainObject(rawConfig.reviewerModelLocal) ? rawConfig.reviewerModelLocal : {};
+      const localValue = localPinned === true ? String(config.reviewerModel ?? '') : '';
       // Same idea for the AI switch: a per-session entry wins over the global one.
       const aiLocalTable = config.aiEnabledLocal !== null && typeof config.aiEnabledLocal === 'object' ? config.aiEnabledLocal : {};
       const aiLocalOn = Object.prototype.hasOwnProperty.call(aiLocalTable, sid) ? aiLocalTable[sid] === true : config.aiEnabled === true;
@@ -4545,14 +4569,30 @@ window.__ModuleLoader__.load({
         // The server computes "what the next approval will use" from the saved config.
         void loadModels(true);
       };
+      /** Everything the three groups above own: what a snapshot copies. */
+      const SNAPSHOT_FIELDS = [
+        'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs', 'aiFailurePolicy',
+        'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens',
+        'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
+        'rulesEnabled',
+      ];
       const toggleLocal = async function () {
         if (typeof sid !== 'string' || sid === '') return;
-        const table = Object.assign({}, localTable);
-        if (localPinned === true) delete table[sid];
-        // Turning it on keeps the lane that was in effect: the global pin, or '' = this
-        // session's own lane. Turning it off hands the session back to the global pin.
-        else table[sid] = localValue !== '' ? localValue : globalValue;
-        await writeModel({ reviewerModelLocal: table });
+        const table = Object.assign({}, sessionTable);
+        if (localPinned === true) {
+          // Off hands the session back to the globals. The snapshot is dropped, not kept as a
+          // dormant copy: a stale copy would come back silently if the switch were re-enabled.
+          delete table[sid];
+        } else {
+          // On copies what is in force right now, so nothing changes until the human edits
+          // something — a switch that silently resets the model is a trap.
+          const snapshot = {};
+          for (const field of SNAPSHOT_FIELDS) {
+            if (rawConfig[field] !== undefined) snapshot[field] = rawConfig[field];
+          }
+          table[sid] = snapshot;
+        }
+        await writeModel({ sessionLocal: table });
       };
       // While the switch is on the menu shows and writes this session's own value; while
       // it is off both go to the global reviewerModel, exactly as before.
@@ -4667,6 +4707,10 @@ window.__ModuleLoader__.load({
 
       const tokens = reviewTokensOf(config);
       return h('div', { className: 'ah-settings' }, [
+        // Above the three groups it governs: a switch that changes what the rows below mean
+        // has to be read before them, not buried in the first of them.
+        sid === '' ? null : h('div', { className: 'ah-session-pin', key: 'session-pin' },
+          row('model-local', t('config.modelLocal'), t('config.modelLocalNote'), localPinned, toggleLocal)),
         group('ai', t('setting.secAi'), [
         h('div', { className: 'ah-settings-row ah-settings-toggle', key: 'ai' },
           h('span', { className: 'ah-settings-label' },
@@ -4696,7 +4740,6 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ah-settings-label' }, t('setting.model'), h('span', { className: 'ah-settings-note' }, t('setting.modelNote'))),
           modelField(t, modelDraft, commitModel)
         ),
-        sid === '' ? null : row('model-local', t('config.modelLocal'), t('config.modelLocalNote'), localPinned, toggleLocal),
         // Everything 1.3.x adds sits behind this one switch.
         row('ai-context', t('setting.aiContext'), t('setting.aiContextNote'), sessionBool('aiContextEnabled', 'aiContextLocal'), flipSession('aiContextEnabled', 'aiContextLocal')),
         // The hairline marks the two knobs as what the switch brought in, not as siblings.
