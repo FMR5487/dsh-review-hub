@@ -19,24 +19,27 @@
  * which is correct: old rows keep pointing at the rule they were decided by.
  */
 /**
- * The rule's own words, for the file the human edits. The panel keeps its own zh/en dictionary
- * (a generated `reason:` is not translated at render time, so it has to be readable as-is).
+ * A rule's own words, for the file a human edits — in both languages.
+ *
+ * The panel keeps its own zh/en dictionary and picks by UI language, but a GENERATED FILE has no
+ * UI language: whoever opens `rules.yml` reads whatever is written there. Two lines cost nothing
+ * and neither reader is forced into the other's words.
  */
 export const RULE_NOTES = Object.freeze({
-	"readOnlyPluginList": "只读列出插件，不改变宿主状态",
-	"readOnlyBundleList": "只读列出插件包与来源，不改变宿主状态",
-	"readOnlyFiles": "读取文件内容，不写入",
-	"readOnlyInspect": "按行查看文件，不写入",
-	"readOnlySearch": "在文件里搜索文本，不写入",
-	"readOnlyGlob": "按名字列出文件，不写入",
-	"readOnlyJobList": "列出后台任务，不启动也不停止任何任务",
-	"readOnlyJobOutput": "读取后台任务的输出，任务本身继续运行",
-	"readOnlyStatus": "读取运行状态，不改变任何东西",
-	"readOnlyAgentList": "列出子智能体，不创建也不打断",
-	"readOnlyModelList": "列出可用的模型线路，不改变配置",
-	"readOnlyGoal": "读取当前目标，不修改",
-	"readOnlyWeb": "向外查询信息，本机不做任何改动（结果不会被自动执行）",
-	"ownLedger": "只写智能体自己的记事本，不碰宿主"
+	readOnlyPluginList: Object.freeze({ zh: "只读列出插件，不改变宿主状态", en: "read-only plugin listing; changes nothing on the host" }),
+	readOnlyBundleList: Object.freeze({ zh: "只读列出插件包与来源，不改变宿主状态", en: "read-only listing of plugin bundles and their sources" }),
+	readOnlyFiles: Object.freeze({ zh: "读取文件内容，不写入", en: "reads file contents; writes nothing" }),
+	readOnlyInspect: Object.freeze({ zh: "按行查看文件，不写入", en: "inspects a file by line; writes nothing" }),
+	readOnlySearch: Object.freeze({ zh: "在文件里搜索文本，不写入", en: "searches text inside files; writes nothing" }),
+	readOnlyGlob: Object.freeze({ zh: "按名字列出文件，不写入", en: "lists files by name; writes nothing" }),
+	readOnlyJobList: Object.freeze({ zh: "列出后台任务，不启动也不停止任何任务", en: "lists background jobs; starts and stops nothing" }),
+	readOnlyJobOutput: Object.freeze({ zh: "读取后台任务的输出，任务本身继续运行", en: "reads a background job's output; the job keeps running" }),
+	readOnlyStatus: Object.freeze({ zh: "读取运行状态，不改变任何东西", en: "reads runtime status; changes nothing" }),
+	readOnlyAgentList: Object.freeze({ zh: "列出子智能体，不创建也不打断", en: "lists subagents; creates and interrupts none" }),
+	readOnlyModelList: Object.freeze({ zh: "列出可用的模型线路，不改变配置", en: "lists available model routes; changes no configuration" }),
+	readOnlyGoal: Object.freeze({ zh: "读取当前目标，不修改", en: "reads the current goal; does not modify it" }),
+	readOnlyWeb: Object.freeze({ zh: "向外查询信息，本机不做任何改动（结果不会被自动执行）", en: "queries information outward; nothing local changes" }),
+	ownLedger: Object.freeze({ zh: "只写智能体自己的记事本，不碰宿主", en: "writes only the agent's own notebook; never touches the host" }),
 });
 
 export const BUILTIN_RULES = Object.freeze([
@@ -82,7 +85,7 @@ function rule(id, tools, params, textId) {
 		action: 'allow',
 		reason: 'builtin.' + textId,
 		// Readable wording for generated files; the panel uses its own dictionary instead.
-		note: RULE_NOTES[textId] ?? textId,
+		note: RULE_NOTES[textId] ?? { zh: textId, en: textId },
 	});
 }
 
@@ -94,7 +97,7 @@ export function asRule(spec) {
 		action: String(spec?.action ?? ''),
 		reason: String(spec?.reason ?? ''),
 		builtinId: String(spec?.id ?? ''),
-		note: String(spec?.note ?? ''),
+		note: spec?.note ?? undefined,
 	};
 }
 

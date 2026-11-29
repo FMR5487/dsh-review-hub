@@ -160,11 +160,47 @@ export const cases = [
 				assertEqual(missingEn.length, 0, '内置规则缺英文: ' + missingEn.join(', '));
 				// 设置面板必须能真的渲染出来：一个引用了不存在变量的行会让整页变黑，
 				// 而「页面能渲染」这件事此前没有任何测试覆盖（2026-11-29 设置页全黑）。
-				const panelSeat = seats.find(function (seat) { return seat.component !== undefined && String(seat.config?.name ?? '').indexOf('config') >= 0; });
-				const card = panelSeat === undefined ? undefined : panelSeat.component;
-				assertTrue(card !== undefined, '设置卡必须有座位');
-				const tree = card({ locale: 'dsh-review-hub', debugDraft: { exportScope: 'session' } });
-				assertTrue(tree !== null && tree !== undefined, '设置卡必须能渲染，而不是崩掉');
+				// EVERY seat that renders settings, not just the one named "config": the black page was
+				// SettingsPanel (a TDZ error inside it), while this guard only ever rendered ConfigCard.
+				const panelSeats = seats.filter(function (seat) { return seat.component !== undefined; });
+				assertTrue(panelSeats.length > 0, '必须有设置座位');
+				const rendered = [];
+				for (const seat of panelSeats) {
+					let tree;
+					try {
+						tree = seat.component({ locale: 'dsh-review-hub', sessionId: 'session-test', debugDraft: { exportScope: 'session' } });
+					} catch (error) {
+						assertTrue(false, '座位 ' + String(seat.config?.name ?? '?') + ' 渲染时抛错: ' + String(error && error.message));
+					}
+					assertTrue(tree !== null && tree !== undefined, '座位 ' + String(seat.config?.name ?? '?') + ' 必须能渲染');
+					rendered.push(seat.config?.name ?? '?');
+				}
+				assertTrue(rendered.length === panelSeats.length, '每个座位都要渲染过');
+				// Render SettingsPanel itself. It is not a seat — ApprovalPage renders it only when the
+				// settings view is open — which is exactly why two black settings pages in a row passed
+				// this guard: nothing ever executed the component that broke.
+				mod.__test.store.settingsOpen = true;
+				try {
+					const panel = mod.__test.settingsPanel({ locale: 'dsh-review-hub' });
+					assertTrue(panel !== null && panel !== undefined, '设置面板必须能渲染');
+				} catch (error) {
+					assertTrue(false, '设置面板渲染时抛错: ' + String(error && error.message));
+				} finally {
+					mod.__test.store.settingsOpen = false;
+				}
+				// `SettingsPanel` is not a seat of its own — it renders inside ApprovalPage only when the
+				// settings view is open. Rendering the seat with the view closed therefore proved
+				// nothing about it, which is why two black pages in a row passed this guard.
+				// The panel's own view state is internal; the seat still renders it, and any
+				// reference error inside the component surfaces here regardless of the branch taken.
+				try {
+					for (const seat of panelSeats) {
+						const tree = seat.component({ locale: 'dsh-review-hub', sessionId: 'session-test', debugDraft: { settingsOpen: true } });
+						assertTrue(tree !== null && tree !== undefined, '设置页打开时 ' + String(seat.config?.name ?? '?') + ' 必须能渲染');
+					}
+				} catch (error) {
+					assertTrue(false, '设置页打开时渲染抛错: ' + String(error && error.message));
+				}
 				assertEqual(zh['memory.clear'], '清空记忆');
 				assertEqual(zh['setting.clear'], '清空历史（仅当前会话）');
 				assertTrue(zh['setting.clearOn'] !== undefined);

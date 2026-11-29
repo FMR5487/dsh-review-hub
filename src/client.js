@@ -319,7 +319,7 @@ window.__ModuleLoader__.load({
       'setting.notifyHandover': '交权后立即通知',
       'setting.notifyHandoverNote': '审批交给你的那一刻就弹通知，不等 AI 出结论。默认关：AI 有结果（建议人工 / 超时 / 错误）时本来就会弹',
       'setting.aiEnv': '带上环境信息',
-      'setting.aiEnvNote': '工作目录、是否 git 仓库、参数里每个路径在工作区内还是外（不额外调用模型，也不读文件）',
+      'setting.aiEnvNote': '工作目录、是否 git 仓库、参数里每个路径在工作区内还是外。\n约 +35~70 Token（每个路径一行）。不额外调用模型，也不读文件内容。',
       'setting.aiContextNote': '把环境和最近几轮对话带进评审中，仅作背景。\n关掉时模型只看得到命令与参数；增加的 token 上限由设置决定',
       'setting.contextTurnsNote': '带几轮。0 = 不带上下文。默认 2，范围 0–10',
       'setting.contextTokensNote': '最多多少 token，超出先丢最早一轮。默认 1500',
@@ -700,7 +700,7 @@ window.__ModuleLoader__.load({
       'setting.notifyHandover': 'Notify me at handover',
       'setting.notifyHandoverNote': 'Toast the moment an approval reaches you, without waiting for the reviewer. Off by default: a toast already fires when the reviewer finishes (suggests a human / timed out / failed)',
       'setting.aiEnv': 'Send the environment',
-      'setting.aiEnvNote': 'Working directory, whether it is a git repository, and where each path lands (inside or outside the workspace). No extra call, no file reads',
+      'setting.aiEnvNote': 'Working directory, whether it is a git repository, and where each path lands.\nAbout +35~70 tokens (one line per path). No extra model call, no file contents read.',
       'setting.aiContextNote': 'Sends the environment and the last few turns to the reviewer, as background only.\nWhile off, the model sees only the command and its arguments; the ceiling is set below',
       'setting.contextTurnsNote': 'Turns to include. 0 = no context. Default 2, range 0-10',
       'setting.contextTokensNote': 'Cap in tokens; past it the oldest turn goes first. Default 1500',
@@ -4482,6 +4482,12 @@ window.__ModuleLoader__.load({
         return function () { clearTimeout(timer); };
       }, [memoryArmed]);
 
+      // "Do not follow other sessions" is the presence of this session's key, not the
+      // truth of a flag: an empty value still means "this session picks its own lane".
+      const sid = props !== null && props !== undefined && typeof props.sessionId === 'string' && props.sessionId !== ''
+        ? props.sessionId
+        : view.sessionId;
+
       const rawConfig = isPlainObject(view.config) ? view.config : {};
       /**
        * The values this panel shows and edits.
@@ -4553,11 +4559,6 @@ window.__ModuleLoader__.load({
         };
       };
 
-      // "Do not follow other sessions" is the presence of this session's key, not the
-      // truth of a flag: an empty value still means "this session picks its own lane".
-      const sid = props !== null && props !== undefined && typeof props.sessionId === 'string' && props.sessionId !== ''
-        ? props.sessionId
-        : view.sessionId;
       const localTable = isPlainObject(rawConfig.reviewerModelLocal) ? rawConfig.reviewerModelLocal : {};
       const localValue = localPinned === true ? String(config.reviewerModel ?? '') : '';
       // Same idea for the AI switch: a per-session entry wins over the global one.
@@ -4751,11 +4752,13 @@ window.__ModuleLoader__.load({
             Number(config.aiContextTurns) > 0
               ? numRow('aiContextTokens', t('config.contextTokens'), t('setting.contextTokensNote'), config.aiContextTokens, function (value) { void savePatch({ aiContextTokens: value }); }, 200, 8000)
               : null,
-            // Deterministic and free: read from the snapshot the host already writes.
-            row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled', 'aiEnvLocal'), flipSession('aiEnvEnabled', 'aiEnvLocal')),
           ])
           : null,
         row('ai-tool-brief', t('setting.aiToolBrief'), t('setting.aiToolBriefNote'), sessionBool('aiToolBrief', 'aiToolBriefLocal'), flipSession('aiToolBrief', 'aiToolBriefLocal')),
+        // Its own switch, not a child of the context group: it costs no tokens and answers a
+        // different question — "where am I" versus "what did we just discuss". A missing
+        // working directory is a correctness problem, not a budget one.
+        row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled', 'aiEnvLocal'), flipSession('aiEnvEnabled', 'aiEnvLocal')),
         ] : []),
 
         ]),
@@ -6952,6 +6955,7 @@ window.__ModuleLoader__.load({
         laneParts: laneParts,
         knobKeys: KNOB_KEYS,
         configCard: ConfigCard,
+        settingsPanel: SettingsPanel,
         aiEscalated: aiEscalated,
         chipOf: chipOf,
         shortRuleRef: shortRuleRef,

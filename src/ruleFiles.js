@@ -147,8 +147,9 @@ export function defaultRuleFileText(builtinRules, workspace, noteOf) {
 		// year from now nobody can say which directory `rules.aecf998a.yml` belonged to.
 		...(typeof workspace === 'string' && workspace !== '' ? ['# 工作区：' + workspace] : []),
 		'# 明镜规则文件 —— 命中的调用直接放行，不送 AI，但仍记进台账。',
-		'# 文件存在即生效；删掉它，这个工作区就回到全局规则。',
-		'# 可写字段：match.tools / match.params / action(allow|ask|deny) / reason',
+		'# Review Hub rules — a matching call is allowed outright: no AI, no interruption, still recorded.',
+		'# 文件存在即生效；删掉它，这个工作区就回到全局规则。 / The file existing is the switch.',
+		'# 可写字段 / fields: match.tools  match.params  action(allow|ask|deny)  reason',
 		'version: 1',
 		'rules:',
 	];
@@ -165,7 +166,10 @@ export function defaultRuleFileText(builtinRules, workspace, noteOf) {
 		}
 		lines.push('    action: ' + String(rule.action ?? 'allow'));
 		// A generated file is read by a person, not by the panel: write the sentence, not the key.
-		lines.push('    reason: ' + String(rule.note ?? rule.reason ?? ''));
+		// `reason` must stay a single scalar, so the second language rides along as a comment.
+		const note = rule.note !== null && typeof rule.note === 'object' ? rule.note : undefined;
+		lines.push('    reason: ' + String(note?.zh ?? rule.note ?? rule.reason ?? ''));
+		if (note?.en !== undefined) lines.push('    # en: ' + String(note.en));
 	}
 	return lines.join('\n') + '\n';
 }
