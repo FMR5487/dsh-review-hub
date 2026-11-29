@@ -18,6 +18,27 @@
  * `id` is what the ledger records (`builtin:<id>:<hash>`) — renaming one splits the history,
  * which is correct: old rows keep pointing at the rule they were decided by.
  */
+/**
+ * The rule's own words, for the file the human edits. The panel keeps its own zh/en dictionary
+ * (a generated `reason:` is not translated at render time, so it has to be readable as-is).
+ */
+export const RULE_NOTES = Object.freeze({
+	"readOnlyPluginList": "只读列出插件，不改变宿主状态",
+	"readOnlyBundleList": "只读列出插件包与来源，不改变宿主状态",
+	"readOnlyFiles": "读取文件内容，不写入",
+	"readOnlyInspect": "按行查看文件，不写入",
+	"readOnlySearch": "在文件里搜索文本，不写入",
+	"readOnlyGlob": "按名字列出文件，不写入",
+	"readOnlyJobList": "列出后台任务，不启动也不停止任何任务",
+	"readOnlyJobOutput": "读取后台任务的输出，任务本身继续运行",
+	"readOnlyStatus": "读取运行状态，不改变任何东西",
+	"readOnlyAgentList": "列出子智能体，不创建也不打断",
+	"readOnlyModelList": "列出可用的模型线路，不改变配置",
+	"readOnlyGoal": "读取当前目标，不修改",
+	"readOnlyWeb": "向外查询信息，本机不做任何改动（结果不会被自动执行）",
+	"ownLedger": "只写智能体自己的记事本，不碰宿主"
+});
+
 export const BUILTIN_RULES = Object.freeze([
 	// ── 只读：列出 / 读取 / 搜索 ───────────────────────────────
 	rule('listPlugins', ['plugin_manager'], { action: ['list_plugins'] }, 'readOnlyPluginList'),
@@ -60,6 +81,8 @@ function rule(id, tools, params, textId) {
 		}),
 		action: 'allow',
 		reason: 'builtin.' + textId,
+		// Readable wording for generated files; the panel uses its own dictionary instead.
+		note: RULE_NOTES[textId] ?? textId,
 	});
 }
 
@@ -71,6 +94,7 @@ export function asRule(spec) {
 		action: String(spec?.action ?? ''),
 		reason: String(spec?.reason ?? ''),
 		builtinId: String(spec?.id ?? ''),
+		note: String(spec?.note ?? ''),
 	};
 }
 

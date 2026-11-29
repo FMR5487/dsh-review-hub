@@ -140,7 +140,7 @@ export function textForRule(rule, builtinName) {
  * tell that from "rules I never wrote". The defaults are a known starting point; the global
  * file is someone's current opinion.
  */
-export function defaultRuleFileText(builtinRules, workspace) {
+export function defaultRuleFileText(builtinRules, workspace, noteOf) {
 	const list = Array.isArray(builtinRules) ? builtinRules : [];
 	const lines = [
 		// The workspace this file governs, spelled out. A fingerprint is not a memory aid — a
@@ -153,17 +153,19 @@ export function defaultRuleFileText(builtinRules, workspace) {
 		'rules:',
 	];
 	for (const rule of list) {
-		const tools = (rule.match?.tools ?? []).join(', ');
+		const spec = rule?.match ?? rule;
+		const tools = (spec?.tools ?? []).join(', ');
 		lines.push('  - match:');
 		lines.push('      tools: [' + tools + ']');
-		const params = rule.match?.params ?? {};
+		const params = spec?.params ?? {};
 		const keys = Object.keys(params);
 		if (keys.length > 0) {
 			lines.push('      params:');
 			for (const key of keys) lines.push('        ' + key + ': [' + (params[key] ?? []).join(', ') + ']');
 		}
 		lines.push('    action: ' + String(rule.action ?? 'allow'));
-		lines.push('    reason: ' + String(rule.reason ?? 'builtin.' + rule.id));
+		// A generated file is read by a person, not by the panel: write the sentence, not the key.
+		lines.push('    reason: ' + String(rule.note ?? rule.reason ?? ''));
 	}
 	return lines.join('\n') + '\n';
 }
@@ -211,4 +213,92 @@ export async function disableWorkspaceRules(path, builtinRules, workspace) {
 		return { removed: false, kept: true, path };
 	}
 	return { removed: true, kept: false, path };
+}
+
+/**
+ * The global rule file, written once when it is missing.
+ *
+ * Written regardless of whether the engine is enabled: the file is the switch (a file that
+ * exists turns the engine on), so the human edits a file that is already there instead of
+ * having to create one from a blank page and get the shape right. An existing file is never
+ * touched — this is a starter, not a template that overwrites.
+ */
+export async function ensureGlobalRuleFile(root, builtinRules) {
+	if (typeof root !== 'string' || root === '') return { created: false };
+	const path = join(root, 'rules.yml');
+	const existing = await readRuleFile(path);
+	if (existing !== '') return { created: false, path };
+	try {
+		await mkdir(dirname(path), { recursive: true });
+		await writeFile(path, defaultRuleFileText(builtinRules, ''), 'utf8');
+	} catch {
+		/* an unwritable storage directory is reported elsewhere; it must not stop mounting */
+		return { created: false, path };
+	}
+	return { created: true, path };
+}
+
+/**
+ * A worked example, next to the real file, so "how do I write one of these" has an answer
+ * inside the folder instead of only in a document.
+ *
+ * Kept separate from `rules.yml` and named so the engine will never read it: `rules.example.yml`
+ * does not match `rules[.<key>].yml`, so copying it around cannot silently change behaviour.
+ */
+const EXAMPLE_FILE_NAME = 'EXAMPLE-rules.yml';
+export const EXAMPLE_RULE_TEXT = [
+	'# 明镜规则文件示例 —— 把需要的条目抄进 rules.yml（这个文件不会被读取）',
+	'#',
+	'# 结构只有四样东西：',
+	'#   match.tools    工具名列表（必须真实存在，否则该条会被禁用并标出）',
+	'#   match.params   可选：参数名 → 允许的取值列表（取值必须完全相等）',
+	'#   action         allow | ask | deny',
+	'#   reason         必填：这条规则为什么存在（会显示在台账里）',
+	'#',
+	'# 优先级由代码固定，与书写顺序无关：deny > ask > allow。',
+	'# 规则 allow 不会跳过 L1 粗筛：它能放行「我确认过的具体参数」，不能替没人判过的形状做主。',
+	'',
+	'version: 1',
+	'rules:',
+	'  # 只读：列出插件，永不弹审批',
+	'  - match:',
+	'      tools: [plugin_manager]',
+	'      params:',
+	'        action: [list_plugins, list_bundles]',
+	'    action: allow',
+	'    reason: 只读列出插件，不改变宿主状态',
+	'',
+	'  # 整个工具都放行：不写 params 就是「这个工具的任何调用」',
+	'  - match:',
+	'      tools: [job_list]',
+	'    action: allow',
+	'    reason: 只列任务，不启动也不停止',
+	'',
+	'  # 收紧：这条永远赢过上面任何 allow',
+	'  - match:',
+	'      tools: [plugin_manager]',
+	'      params:',
+	'        action: [install_bundle, remove_bundle]',
+	'    action: deny',
+	'    reason: 装卸插件必须问我',
+	'',
+	'  # 仍要问，但让 AI 先看：ask 介于 allow 和 deny 之间',
+	'  # 空列表等于不过滤，所以「整个工具」就直接不写 params。',
+	'  - match:',
+	'      tools: [ops_bash, pwsh]',
+	'    action: ask',
+	'    reason: 命令类调用让我看过再放行',
+''].join('\n');
+
+/** Write the example if it is missing. Never overwrites an edited one. */
+export async function ensureExampleRuleFile(root) {
+	if (typeof root !== 'string' || root === '') return { created: false };
+	const path = join(root, EXAMPLE_FILE_NAME);
+	try {
+		await mkdir(dirname(path), { recursive: true });
+		await writeFile(path, EXAMPLE_RULE_TEXT, 'utf8');
+	} catch {
+		return { created: false, path };
+	}
+	return { created: true, path };
 }

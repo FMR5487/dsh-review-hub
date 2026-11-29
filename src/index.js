@@ -23,7 +23,7 @@ import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isUnjudgedTool, toolsPolicyOf } from './policy.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES } from './builtinRules.js';
-import { createRuleTexts, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
+import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
 import { classifyAgent, clampByAgent } from './agentPolicy.js';
 import { argumentKeysOf, evidenceFor, eventsOf, parseEscalation, redactText, toolBriefOf } from './evidence.js';
 import { contextFor } from './context.js';
@@ -994,6 +994,15 @@ export function apply(ctx, rawConfig = {}) {
 	// resolves returns the defaults (see the retention sweep below).
 	const loaded = store.ensureLoaded().catch(() => undefined);
 	ruleTexts = createRuleTexts(join(store.root, 'rule-texts.json'));
+	// Write the starter files once, before any approval can ask for them. Unconditional: the
+	// file is the switch, so it has to exist before the switch can mean anything — and a blank
+	// page is a worse teacher than a working example. Both are no-ops when a file is present.
+	void loaded.then(function () {
+		return Promise.all([
+			ensureGlobalRuleFile(store.root, builtinRules()),
+			ensureExampleRuleFile(store.root),
+		]);
+	}).catch(function () { /* storage may be read-only; every caller already degrades */ });
 
 	// The write-ahead snapshot rides the tool waterfall — the only place the
 	// before-content still exists. It observes and never decides: every branch must

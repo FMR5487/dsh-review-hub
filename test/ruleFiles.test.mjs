@@ -1,8 +1,9 @@
 import { assertEqual, assertTrue, freshRoot } from './helpers.mjs';
 import { join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
-import { ruleFileFor, workspaceKeyOf, createRuleTexts, refForRule, defaultRuleFileText, sameRuleContent, enableWorkspaceRules, disableWorkspaceRules } from '../src/ruleFiles.js';
+import { ruleFileFor, workspaceKeyOf, createRuleTexts, refForRule, defaultRuleFileText, sameRuleContent, enableWorkspaceRules, disableWorkspaceRules, ensureGlobalRuleFile, ensureExampleRuleFile, EXAMPLE_RULE_TEXT } from '../src/ruleFiles.js';
 import { parseRules } from '../src/rules.js';
+import { builtinRules } from '../src/builtinRules.js';
 
 export const cases = [
 	{
@@ -38,6 +39,40 @@ export const cases = [
 			await box.flush();
 			const raw = JSON.parse(await readFile(join(root, 'rule-texts.json'), 'utf8'));
 			assertEqual(Object.keys(raw.entries).length, 2, '落盘也是两条');
+		},
+	},
+	{
+		name: '全局规则文件：不存在就生成，已存在绝不覆盖',
+		async fn() {
+			const root = await freshRoot('globalrules');
+			const first = await ensureGlobalRuleFile(root, builtinRules());
+			assertEqual(first.created, true, '第一次启动会生成');
+			const text = await readFile(join(root, 'rules.yml'), 'utf8');
+			assertEqual(parseRules(text).error, undefined, '生成的文件必须能被自己解析');
+			assertTrue(text.includes('plugin_manager'), '要带上内置规则: ' + text.slice(0, 80));
+			// 用户改过之后，再启动不能覆盖
+			await writeFile(join(root, 'rules.yml'), text + '# 我加的注释\n', 'utf8');
+			assertEqual((await ensureGlobalRuleFile(root, builtinRules())).created, false, '已存在就不动');
+			assertTrue((await readFile(join(root, 'rules.yml'), 'utf8')).includes('我加的注释'), '内容保持原样');
+		},
+	},
+	{
+		name: '示例文件：能解析，且不会被当成真规则读走',
+		async fn() {
+			const root = await freshRoot('example');
+			const out = await ensureExampleRuleFile(root);
+			assertEqual(out.created, true);
+			const text = await readFile(join(root, 'EXAMPLE-rules.yml'), 'utf8');
+			assertEqual(text, EXAMPLE_RULE_TEXT, '内容就是常量本身');
+			const parsed = parseRules(text);
+			assertEqual(parsed.error, undefined, '示例必须能解析，否则它教的是错的: ' + (parsed.error ?? ''));
+			assertTrue(parsed.rules.length >= 3, '示例要覆盖 allow / ask / deny: ' + parsed.rules.length);
+			const actions = parsed.rules.map((r) => r.action);
+			for (const want of ['allow', 'ask', 'deny']) assertTrue(actions.includes(want), '缺少 ' + want + ' 的示例');
+			// 文件名必须落在规则文件的匹配式之外，否则复制一下就会改行为。
+			const key = workspaceKeyOf('D:/x');
+			assertTrue(out.path.endsWith('EXAMPLE-rules.yml'));
+			assertTrue(/rules\.[a-z0-9]+\.ya?ml$/.test(out.path) === false, '示例文件不能被当作工作区规则: ' + out.path);
 		},
 	},
 	{
