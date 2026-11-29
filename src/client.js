@@ -3525,7 +3525,7 @@ window.__ModuleLoader__.load({
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}',
       '.ah-group-head{display:flex;align-items:center;gap:8px;width:100%;padding:6px 2px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:none;cursor:pointer;font-size:11.5px;font-weight:600;letter-spacing:.02em;text-align:left;color:var(--dsw-alias-label-secondary,#b6bcc4)}',
       '.ah-group-head:hover{color:var(--dsw-alias-label-primary,#fff)}',
-      '.ah-group-title{flex:1 1 auto;min-width:0}',
+      '.ah-group-title{flex:1 1 auto;min-width:0;font-weight:700;font-size:12px;color:var(--dsw-alias-label-primary,#fff)}',
       '.ah-group-body{display:flex;flex-direction:column;gap:2px;margin-left:9px;padding-left:11px;border-left:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28))}',
       '.ah-group-shut .ah-group-head{border-bottom-color:transparent}',
       '.ah-settings-stack .ah-settings-label{flex:none;font-weight:600}',
@@ -4431,19 +4431,31 @@ window.__ModuleLoader__.load({
       const setWorkspaceState = wsState[1];
       const workspaceEnabled = workspaceState.enabled;
       const workspace = workspaceState.workspace || ledgerWorkspace;
+      // The POST must carry the same identifier the GET uses: the route resolves the workspace
+      // from `session` (or an explicit `workspace`), and a POST without either is a no-op that
+      // still answers 200 — so the switch flipped back with nothing to show for it.
+      const rulesQuery = function () {
+        if (ownSession !== '') return '?session=' + encodeURIComponent(ownSession);
+        if (workspace !== '') return '?workspace=' + encodeURIComponent(workspace);
+        return '';
+      };
+      const refreshWorkspaceRules = function () {
+        const query = rulesQuery();
+        if (query === '') { setWorkspaceState({ enabled: false, loaded: true, workspace: '' }); return Promise.resolve(); }
+        return api('/workspace-rules' + query)
+          .then(function (body) {
+            setWorkspaceState({ enabled: body?.enabled === true, loaded: true, workspace: typeof body?.workspace === 'string' ? body.workspace : workspace });
+          })
+          .catch(function () { setWorkspaceState({ enabled: false, loaded: true, workspace: workspace }); });
+      };
       const toggleWorkspaceRules = function (next) {
-        if (workspace === '') return;
-        void api('/workspace-rules', {
+        const query = rulesQuery();
+        if (query === '') return;
+        void api('/workspace-rules' + query, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ enable: next }),
-        }).catch(function () { /* the refresh below reports the real state either way */ }).then(function () {
-          return api('/workspace-rules?workspace=' + encodeURIComponent(workspace));
-        }).then(function (body) {
-          setWorkspaceState({ enabled: body?.enabled === true, loaded: true, workspace: workspace });
-        }).catch(function () {
-          setWorkspaceState({ enabled: false, loaded: true });
-        });
+        }).catch(function () { /* the refresh reports the real state either way */ }).then(refreshWorkspaceRules);
       };
       React.useEffect(function () {
         const query = ownSession !== '' ? '?session=' + encodeURIComponent(ownSession) : (ledgerWorkspace !== '' ? '?workspace=' + encodeURIComponent(ledgerWorkspace) : '');

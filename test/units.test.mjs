@@ -6,6 +6,8 @@ import { fingerprint, fingerprintOf, normalizeFingerprintArgs, KNOB_KEYS, EXACT_
 import { toCsv, toJson } from '../src/export.js';
 import { evidenceFor, eventsOf, callIdMatches } from '../src/evidence.js';
 import { routeOf } from '../src/index.js';
+import { ignoredFields } from '../src/routes.js';
+import { clampSettings } from '../src/store.js';
 
 const shell = (command) => JSON.stringify({ command });
 
@@ -192,6 +194,27 @@ export const cases = [
 			assertTrue(csv.indexOf('\r\n') > 0, 'CRLF');
 			assertTrue(csv.indexOf('"echo ""a,b"""') > 0, '引号与逗号按 RFC4180 转义');
 			assertTrue(csv.indexOf('decidedBy') > 0, '表头含归属列');
+		},
+	},
+	{
+		name: 'config: 每个可存的布尔设置都能写进白名单，不会被静默丢弃',
+		fn() {
+			// `clampSettings` accepts a key it knows; `CONFIG_FIELDS` decides whether a PATCH is
+			// allowed to carry it. The two drifted once — `rulesEnabled` was stored by one and
+			// dropped by the other, so the switch flipped straight back with no error anywhere.
+			const booleans = [
+				'rulesEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard',
+				'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions',
+				'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders',
+				'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief',
+				'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover',
+			];
+			const dropped = booleans.filter((key) => ignoredFields({ [key]: true }).length > 0);
+			assertEqual(dropped.length, 0, '这些布尔设置写了会被丢弃: ' + dropped.join(', '));
+			// And the value must survive a round trip, not merely be accepted.
+			const written = clampSettings({ rulesEnabled: true });
+			assertEqual(written.rulesEnabled, true);
+			assertEqual(clampSettings({ rulesEnabled: false }).rulesEnabled, false);
 		},
 	},
 	{
