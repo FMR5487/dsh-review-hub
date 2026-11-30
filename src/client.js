@@ -322,6 +322,8 @@ window.__ModuleLoader__.load({
       'setting.notifyHandoverNote': '审批交给你的那一刻就弹通知，不等 AI 出结论。默认关：AI 有结果（建议人工 / 超时 / 错误）时本来就会弹',
       'setting.aiEnv': '带上环境信息',
       'setting.aiEnvNote': '工作目录、是否 git 仓库、参数里每个路径在工作区内还是外。\n约 +35~70 Token（每个路径一行）。不额外调用模型，也不读文件内容。',
+      'setting.aiFailurePolicy': '评审没给出结论时交给我',
+      'setting.aiFailurePolicyNote': '开启：模型失败（超时、输出被截断、回复不是判决）时转人工，你还能决定。\n关闭：直接按「不可用」失败，调用被宿主拒绝——省一次打扰，但你可能不知道为什么没跑成。',
       'setting.aiContextNote': '把环境和最近几轮对话带进评审中，仅作背景。\n关掉时模型只看得到命令与参数；增加的 token 上限由设置决定',
       'setting.contextTurnsNote': '带几轮。0 = 不带上下文。默认 2，范围 0–10',
       'setting.contextTokensNote': '最多多少 token，超出先丢最早一轮。默认 1500',
@@ -705,6 +707,8 @@ window.__ModuleLoader__.load({
       'setting.notifyHandoverNote': 'Toast the moment an approval reaches you, without waiting for the reviewer. Off by default: a toast already fires when the reviewer finishes (suggests a human / timed out / failed)',
       'setting.aiEnv': 'Send the environment',
       'setting.aiEnvNote': 'Working directory, whether it is a git repository, and where each path lands.\nAbout +35~70 tokens (one line per path). No extra model call, no file contents read.',
+      'setting.aiFailurePolicy': 'Ask me when the reviewer gives no verdict',
+      'setting.aiFailurePolicyNote': 'On: a failed review (timeout, truncated reply, reply that is not a verdict) goes to you, so you can still decide.\nOff: the call fails closed as unavailable — one less interruption, but you may never learn why it did not run.',
       'setting.aiContextNote': 'Sends the environment and the last few turns to the reviewer, as background only.\nWhile off, the model sees only the command and its arguments; the ceiling is set below',
       'setting.contextTurnsNote': 'Turns to include. 0 = no context. Default 2, range 0-10',
       'setting.contextTokensNote': 'Cap in tokens; past it the oldest turn goes first. Default 1500',
@@ -3395,7 +3399,7 @@ window.__ModuleLoader__.load({
   // The shared .ah-icon-btn is a 24x24 square and the reason row aligns on the baseline, so it
   // sat visibly below the words it belongs to. No frame of its own: the button is only a hit
   // area, centred on the line, and the icon carries the shape (2026-11-18).
-  '.ah-prompt-btn{width:auto;height:18px;padding:0 3px;border:0;border-radius:5px;background:transparent;opacity:.6;align-self:center;line-height:0;transition:opacity .12s ease}',
+  '.ah-prompt-btn{width:auto;height:18px;padding:0 3px;margin-left:-4px;border:0;border-radius:5px;background:transparent;opacity:.6;align-self:center;line-height:0;transition:opacity .12s ease}',
   '.ah-prompt-btn:hover{opacity:1}',
       '.ah-risk-exempt{color:var(--dsw-alias-label-tertiary,#9aa0a6);font-weight:700}',
       // Fake conversation page: the card is previewed where it will actually live.
@@ -3526,10 +3530,10 @@ window.__ModuleLoader__.load({
       '.ah-settings-stack{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0}',
       // One group = a heading you can click, and a body indented behind a hairline. The line is
       // what makes "these rows belong together" visible without adding another border.
-      '.ah-session-pin{margin:0 0 4px;padding:0 2px}',
+      '.ah-session-pin{margin:-2px 0 0;padding:0 2px}',
       '.ah-session-pin-toggle{border:0;background:none;padding:3px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:left}',
       '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-primary,#fff);text-decoration:underline}',
-      '.ah-session-pin-body{margin-top:2px;padding:2px 0 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
+      '.ah-session-pin-body{margin:2px 0 0;padding:6px 0 2px}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group:first-child{border-top:0}',
       '.ah-group + .ah-group{border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
@@ -4779,6 +4783,11 @@ window.__ModuleLoader__.load({
         // different question — "where am I" versus "what did we just discuss". A missing
         // working directory is a correctness problem, not a budget one.
         row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled', 'aiEnvLocal'), flipSession('aiEnvEnabled', 'aiEnvLocal')),
+        // What a failed review means. Default 'ask': an unreviewed call should be shown to the
+        // human, not silently handed back to the host as unavailable.
+        row('ai-failure-policy', t('setting.aiFailurePolicy'), t('setting.aiFailurePolicyNote'),
+          (config.aiFailurePolicy === 'unavailable') !== true,
+          function () { void savePatch({ aiFailurePolicy: config.aiFailurePolicy === 'unavailable' ? 'ask' : 'unavailable' }); }),
         ] : []),
 
         ]),
