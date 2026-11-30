@@ -38,7 +38,6 @@ export const RULE_NOTES = Object.freeze({
 	readOnlyAgentList: Object.freeze({ zh: "列出子智能体，不创建也不打断", en: "lists subagents; creates and interrupts none" }),
 	readOnlyModelList: Object.freeze({ zh: "列出可用的模型线路，不改变配置", en: "lists available model routes; changes no configuration" }),
 	readOnlyGoal: Object.freeze({ zh: "读取当前目标，不修改", en: "reads the current goal; does not modify it" }),
-	readOnlyWeb: Object.freeze({ zh: "向外查询信息，本机不做任何改动（结果不会被自动执行）", en: "queries information outward; nothing local changes" }),
 	ownLedger: Object.freeze({ zh: "只写智能体自己的记事本，不碰宿主", en: "writes only the agent's own notebook; never touches the host" }),
 });
 
@@ -61,12 +60,13 @@ export const BUILTIN_RULES = Object.freeze([
 	rule('listModels', ['list_subagent_models'], {}, 'readOnlyModelList'),
 	// `get_goal` reads the current goal. `update_goal` is not here: same noun, opposite verb.
 	rule('getGoal', ['get_goal'], {}, 'readOnlyGoal'),
-	// ── 只读：网络查询 ─────────────────────────────────────────
-	// These send a query out, so they are not "harmless" in the information sense — but they
-	// change nothing locally, cannot run what they return, and the alternative is a human
-	// approving every search. The panel says which rule allowed it, so it stays accountable.
-	rule('webSearch', ['web_search', 'read_page', 'web_fetch', 'x_search'], {}, 'readOnlyWeb'),
-	// ── 记账：只写智能体自己的本子 ─────────────────────────────
+	// ── 网络查询：刻意不在表里 ─────────────────────────────────
+	// `web_search`, `read_page`, `web_fetch`, `x_search` are the only read-shaped tools whose
+	// CONTENT comes from a stranger. Every other rule here reads something this machine already
+	// owns; these bring back text an attacker can write, and that text goes straight into the
+	// session's context. They still reach the reviewer on its normal path — the reviewer sees the
+	// call, not the page — but a person is the one who decides, because "which page" is a question
+	// the ledger cannot answer after the fact.	// ── 记账：只写智能体自己的本子 ─────────────────────────────
 	// todo_write and fact_register touch nothing but the session's own bookkeeping. They are
 	// already `memory`-tier in the chain; a rule just says so in one place instead of relying
 	// on a count having been reached.

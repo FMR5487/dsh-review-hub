@@ -29,6 +29,35 @@ export const cases = [
 		},
 	},
 	{
+		name: 'policy: 搜索类工具指向凭据目录时也是 L0',
+		fn() {
+			// `grep "PRIVATE KEY" --path C:/Users/me` names no credential at all, yet it reads
+			// `C:/Users/me/.ssh/id_rsa` and the hits land in the conversation. The file-name patterns
+			// cannot see that, so the search ROOT has to be judged instead.
+			const hits = [
+				['ops_grep', { pattern: 'x', path: 'C:/Users/FMR/.ssh' }],
+				['ops_grep', { pattern: 'x', path: 'C:/Users/FMR/.aws' }],
+				['ops_grep', { pattern: 'x', path: 'C:/Users/FMR' }],
+				['ops_grep', { pattern: 'x', path: '/' }],
+				['ops_glob', { pattern: ['**/*'], path: 'C:/Users/FMR' }],
+			];
+			for (const [tool, args] of hits) {
+				assertEqual(hardRisk(tool, JSON.stringify(args))?.rule, 'credentials', tool + ' ' + JSON.stringify(args) + ' 应当被拦');
+			}
+			// And the ordinary cases must stay untouched, or the check is just noise.
+			const quiet = [
+				['ops_grep', { pattern: 'TODO', path: 'D:/Work/proj' }],
+				['ops_glob', { pattern: ['**/*.js'], path: 'D:/Work/proj' }],
+				['ops_grep', { pattern: 'TODO', path: 'src' }],
+				['read', { file_path: 'C:/Users/FMR/notes.txt' }],
+				['ops_read_files', { files: [{ path: 'D:/Work/a.js' }] }],
+			];
+			for (const [tool, args] of quiet) {
+				assertEqual(hardRisk(tool, JSON.stringify(args)), undefined, tool + ' ' + JSON.stringify(args) + ' 不该被拦');
+			}
+		},
+	},
+	{
 		name: 'policy: 规则文件自己也是 L0 —— 写它就是给自己发权限',
 		fn() {
 			// The path class matches the whole argument text, so all four ways of writing the file

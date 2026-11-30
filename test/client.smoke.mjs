@@ -183,6 +183,11 @@ export const cases = [
 				try {
 					const panel = mod.__test.settingsPanel({ locale: 'dsh-review-hub' });
 					assertTrue(panel !== null && panel !== undefined, '设置面板必须能渲染');
+					// The per-session pin is a quiet line that expands, not a full-width switch: a switch at
+					// the very top reads as the most important thing on the page, and it is the exception.
+					const drawn = JSON.stringify(panel);
+					assertTrue(drawn.includes('ah-session-pin-toggle') || drawn.includes('ah-session-pin') === false,
+						'提示行要么渲染成可点的小字，要么这个会话没有 id 而不显示');
 				} catch (error) {
 					assertTrue(false, '设置面板渲染时抛错: ' + String(error && error.message));
 				} finally {

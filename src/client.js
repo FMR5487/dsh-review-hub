@@ -305,6 +305,8 @@ window.__ModuleLoader__.load({
       'config.modelAuto': '跟随会话（默认）',
       'config.modelEmpty': '还没观察到可用车道，先手填 provider/model',
       'config.modelLocal': '不与其他会话同步',
+      'config.modelLocalHint': '不想和其他会话同步设置？点这里',
+      'config.modelLocalPinned': '本会话使用独立设置（点这里查看）',
       'config.modelLocalNote': '开启后，下面的 AI 审批、自动放行、规则引擎三组设置只对这一条会话生效，其他会话不受影响。\n关闭时本会话回到全局设置；会话里的那份副本会被丢弃。',
       'setting.secAi': 'AI 审批',
       'setting.tokens': '一条审批约需 {min}~{max} Token（估算，随下面开关变化）',
@@ -686,6 +688,8 @@ window.__ModuleLoader__.load({
       'config.modelAuto': 'Follow the session (default)',
       'config.modelEmpty': 'No lane seen yet — type provider/model',
       'config.modelLocal': 'Do not follow other sessions',
+      'config.modelLocalHint': 'Want settings that differ from other sessions? Click here',
+      'config.modelLocalPinned': 'This session keeps its own settings (click to view)',
       'config.modelLocalNote': 'While on, the three groups below — AI review, auto-pass and the rule engine — apply to this session only.\nTurning it off returns the session to the global settings and drops its own copy.',
       'setting.secAi': 'AI review',
       'setting.tokens': 'One review costs about {min}~{max} tokens (estimate; follows the switches below)',
@@ -3522,7 +3526,10 @@ window.__ModuleLoader__.load({
       '.ah-settings-stack{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0}',
       // One group = a heading you can click, and a body indented behind a hairline. The line is
       // what makes "these rows belong together" visible without adding another border.
-      '.ah-session-pin{margin-bottom:6px;padding:4px 2px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
+      '.ah-session-pin{margin:0 0 4px;padding:0 2px}',
+      '.ah-session-pin-toggle{border:0;background:none;padding:3px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:left}',
+      '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-primary,#fff);text-decoration:underline}',
+      '.ah-session-pin-body{margin-top:2px;padding:2px 0 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group:first-child{border-top:0}',
       '.ah-group + .ah-group{border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
@@ -4430,6 +4437,9 @@ window.__ModuleLoader__.load({
           shut ? null : h('div', { className: 'ah-group-body', key: 'body' }, children),
         ]);
       };
+      const pinState = React.useState(false);
+      const pinOpen = pinState[0];
+      const setPinOpen = pinState[1];
       const wsState = React.useState({ enabled: false, loaded: false, workspace: '' });
       const workspaceState = wsState[0];
       const setWorkspaceState = wsState[1];
@@ -4708,10 +4718,20 @@ window.__ModuleLoader__.load({
 
       const tokens = reviewTokensOf(config);
       return h('div', { className: 'ah-settings' }, [
-        // Above the three groups it governs: a switch that changes what the rows below mean
-        // has to be read before them, not buried in the first of them.
-        sid === '' ? null : h('div', { className: 'ah-session-pin', key: 'session-pin' },
-          row('model-local', t('config.modelLocal'), t('config.modelLocalNote'), localPinned, toggleLocal)),
+        // A quiet line, not a switch: the setting governs the rows below it, so it cannot be
+        // missed — but a full-width toggle at the very top reads as the most important thing on
+        // the page, and it is the *exception*, not the rule. Open on arrival when the session
+        // already keeps its own copy, so a pinned session never hides its own state.
+        sid === '' ? null : h('div', { className: 'ah-session-pin', key: 'session-pin' },[
+          h('button', {
+            type: 'button',
+            className: 'ah-session-pin-toggle',
+            key: 'hint',
+            onClick: function () { setPinOpen(pinOpen !== true); },
+          }, (localPinned === true ? t('config.modelLocalPinned') : t('config.modelLocalHint'))),
+          localPinned !== true && pinOpen !== true ? null : h('div', { className: 'ah-session-pin-body', key: 'body' },
+            row('model-local', t('config.modelLocal'), t('config.modelLocalNote'), localPinned, toggleLocal)),
+        ]),
         group('ai', t('setting.secAi'), [
         h('div', { className: 'ah-settings-row ah-settings-toggle', key: 'ai' },
           h('span', { className: 'ah-settings-label' },

@@ -73,12 +73,23 @@ export const cases = [
 		},
 	},
 	{
+		name: '内置规则：网络查询刻意不放行 —— 返回值来自陌生人',
+		fn() {
+			// The only read-shaped tools whose bytes come from outside this machine. Everything else
+			// in the table reads data the user already owns; these bring back text an attacker can
+			// write, and it lands in the session's context.
+			for (const tool of ['web_search', 'read_page', 'web_fetch', 'x_search']) {
+				assertEqual(matchRule(rules, tool, '{}'), undefined, tool + ' 不该被内置规则放行');
+			}
+		},
+	},
+	{
 		name: '内置规则：不带动作的只读工具也能命中',
 		fn() {
 			for (const tool of ['job_list', 'ops_status', 'list_agents', 'list_subagent_models', 'get_goal', 'todo_write', 'fact_register']) {
 				assertTrue(matchRule(rules, tool, '{}') !== undefined, tool + ' 应当被内置规则放行');
 			}
-			for (const tool of ['ops_read_files', 'read', 'ops_grep', 'grep', 'ops_glob', 'glob', 'ops_inspect_local_file', 'job_output', 'web_search', 'read_page']) {
+			for (const tool of ['ops_read_files', 'read', 'ops_grep', 'grep', 'ops_glob', 'glob', 'ops_inspect_local_file', 'job_output']) {
 				assertTrue(matchRule(rules, tool, '{}') !== undefined, tool + ' 应当被内置规则放行');
 			}
 		},

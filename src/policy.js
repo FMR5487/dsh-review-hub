@@ -16,6 +16,55 @@
 const SHELL_TOOLS = new Set(['ops_bash', 'bash', 'pwsh', 'win_bash', 'powershell', 'run_code']);
 
 /** Paths that must never be touched without a human, whatever the tool. */
+/**
+ * Directories whose whole subtree is a credential store. A search STARTING at or above one of
+ * these reads it, even when the path names no credential at all.
+ */
+const SECRET_ROOTS = [
+	/(^|[\\/])\.ssh([\\/]|$)/i,
+	/(^|[\\/])\.aws([\\/]|$)/i,
+	/(^|[\\/])\.gnupg([\\/]|$)/i,
+	/(^|[\\/])\.kube([\\/]|$)/i,
+	/(^|[\\/])channel-pack([\\/]|$)/i,
+	/(^|[\\/])\.dsh[\\/]storages([\\/]|$)/i,
+];
+
+/**
+ * Would a search rooted at this path reach a credential directory?
+ *
+ * Two ways to reach one: the path IS inside it, or it is an ANCESTOR of it. `C:/Users/me` is
+ * neither `.ssh` nor inside `.ssh`, yet searching there reads `C:/Users/me/.ssh/id_rsa` — the
+ * case that made this function necessary.
+ */
+function reachesSecret(toolName, path) {
+	const value = normalPath(path);
+	if (value === '') return false;
+	if (isSecretDir(value) === true) return true;
+	// Only a path that is a directory can be an ancestor: a file named `a.js` under `/me` does
+	// not mean the search started at `/me`.
+	if (/\.[a-z0-9]{1,5}$/i.test(value) === true && SECRET_DIRS.some((p) => p.test(value))) return true;
+	// A tree walk starting at a home directory, a user profile or a drive root reaches the
+	// credential directories below it. Applied only to the walking tools: a single-file read
+	// never turns into a sweep of the profile.
+	if (WALKING_TOOLS.has(String(toolName ?? '').toLowerCase()) === false) return false;
+	// A drive root (`c:/`) or the filesystem root reaches every profile below it.
+	if (/^[a-z]:\/?$/.test(value) === true || value === '/') return true;
+	return CREDENTIAL_ANCHORS.some((anchor) => value === anchor || value.startsWith(anchor + '/'));
+}
+
+/**
+ * Roots whose subtree contains credential directories.
+ *
+ * Matched as a PREFIX: `c:/users/me` starts under `c:/users`, so a tree walk from there reaches
+ * `c:/users/me/.ssh`. The relationship runs the other way from `isSecretDir`, which asks whether
+ * a path is *inside* a credential directory — getting the direction wrong makes the check pass
+ * everything, which is exactly what happened on the first attempt.
+ */
+const CREDENTIAL_ANCHORS = ['c:/users', '/home', '/root', '/users'];
+
+/** Tools that walk a directory tree rather than open one named file. */
+const WALKING_TOOLS = new Set(['ops_grep', 'grep', 'ops_glob', 'glob']);
+
 const SECRET_PATHS = [
 	/\.credentials(\.ya?ml)?\b/i,
 	/\.npmrc\b/i,
@@ -33,7 +82,6 @@ const SECRET_PATHS = [
 	// could grant itself permission: this class matches the whole argument text, so `write`,
 	// `echo >> rules.yml` and `cat x | tee rules.yml` are all caught and handed to a human.
 	/[\\/]review-hub[\\/]rules(\.[a-z0-9]+)?\.ya?ml/i,
-	// The rule file and its workspace variants. Not a secret, but writing one is how a session
 ];
 
 /** Shapes that mean "run whatever the network hands back". */
@@ -339,6 +387,12 @@ export function hardRisk(toolName, argsText, options = {}) {
 	const text = typeof argsText === 'string' ? argsText : '';
 	if (text === '') return undefined;
 	const exempt = exemptPathsOf(options.credentialExempt);
+	// Before the text patterns: a search pointed at a credential directory contains none of the
+	// file names those patterns look for, yet it reads them all.
+	if (isSecretDir(toolName) || readPathsOf(toolName, text).some((path) => reachesSecret(toolName, path))) {
+		const lifted = matchesExempt(text, exempt);
+		return { rule: 'credentials', label: '凭据', ...(lifted ? { exempt: true } : {}) };
+	}
 	// Path-shaped rules look at the whole argument text; command-shaped rules look
 	// at the command line so a JSON key named "delete" cannot trip them.
 	const command = commandText(toolName, text);
@@ -679,4 +733,74 @@ export function classify(toolName, argsText, options = {}) {
 	// The per-agent ceiling is applied by the caller (agentPolicy.clampByAgent) so
 	// this stays a pure function of the tool and its arguments.
 	return { tier: callTierOf(toolName, argsText, options.toolsPolicy), riskLevel: 'unknown' };
+}
+
+/**
+ * Directory names that hold credentials, as a search TARGET rather than a file name.
+ *
+ * `grep "PRIVATE KEY" --path C:/Users/me` never spells `.ssh`, so the file-name patterns in
+ * SECRET_PATHS cannot see it — yet the search reads straight through that directory and its
+ * hits land in the conversation. This is the list of places a search must not be pointed at.
+ */
+const SECRET_DIRS = [
+	/^(.*[\\/])?\.ssh([\\/]|$)/i,
+	/^(.*[\\/])?\.aws([\\/]|$)/i,
+	/^(.*[\\/])?\.gnupg([\\/]|$)/i,
+	/^(.*[\\/])?\.config[\\/]gcloud([\\/]|$)/i,
+	/^(.*[\\/])?\.kube([\\/]|$)/i,
+	/^(.*[\\/])?\.docker([\\/]|$)/i,
+	/^(.*[\\/])?\.dsh[\\/]storages([\\/]|$)/i,
+	/^(.*[\\/])?channel-pack([\\/]|$)/i,
+];
+
+
+/**
+ * Does this path point into a directory that holds credentials?
+ *
+ * Deliberately checks the path itself rather than the whole argument text: a command that
+ * merely mentions `.ssh` in a comment is not a search of it, and a search of `C:/Users/me` is
+ * a search of `.ssh` whether or not anyone wrote the word.
+ */
+export function isSecretDir(text) {
+	const value = normalPath(text);
+	if (value === '') return false;
+	for (const pattern of SECRET_DIRS) {
+		if (pattern.test(value)) return true;
+	}
+	return false;
+}
+
+/** Tools whose arguments name a directory that will be read wholesale. */
+const SEARCH_TOOLS = new Set(['ops_grep', 'grep', 'ops_glob', 'glob', 'ops_read_files', 'read']);
+
+/**
+ * The paths one call will read, taken from the arguments rather than the whole text.
+ *
+ * Returns the *containing directories* as well: `ops_grep {path: "C:/Users/me"}` reads
+ * `C:/Users/me/.ssh/id_rsa`, so the check has to ask where the search starts, not only what it
+ * names. Only the tools that take a directory are considered — a `write` is covered by the
+ * file-name patterns and must not be widened here.
+ */
+export function readPathsOf(toolName, argsText) {
+	const tool = String(toolName ?? '').toLowerCase();
+	if (SEARCH_TOOLS.has(tool) === false) return [];
+	const text = typeof argsText === 'string' ? argsText : '';
+	if (text.trim().charAt(0) !== '{') return [];
+	let parsed;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return [];
+	}
+	if (parsed === null || typeof parsed !== 'object') return [];
+	const out = [];
+	const push = (value) => {
+		if (typeof value !== 'string' || value === '') return;
+		if (out.includes(value) === false) out.push(value);
+	};
+	push(parsed.path);
+	push(parsed.file_path);
+	if (Array.isArray(parsed.pattern)) for (const item of parsed.pattern) push(item);
+	if (Array.isArray(parsed.files)) for (const item of parsed.files) push(item?.path);
+	return out;
 }
