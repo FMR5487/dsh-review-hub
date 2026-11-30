@@ -1908,26 +1908,6 @@ window.__ModuleLoader__.load({
     /** Characters one rendered row holds. MEASURED — see `visualRowsOf`. */
     const ARGS_COLS = 64;
 
-    /**
-     * How many visual rows this element actually occupies, measured after layout.
-     *
-     * The character-based estimate below is a guess about font metrics; this reads the real
-     * thing. It exists because the guess was wrong in both directions — one 1878-char command
-     * folded after two rows, and a 900-char one that rendered as nine rows was left open.
-     * Returns 0 when the element cannot be measured yet (first paint, detached node).
-     */
-    function measuredRowsOf(node) {
-      if (node === null || node === undefined || typeof node.getBoundingClientRect !== 'function') return 0;
-      const lineHeight = parseFloat(window.getComputedStyle(node).lineHeight);
-      if (Number.isFinite(lineHeight) === false || lineHeight <= 0) return 0;
-      // `scrollHeight` is the FULL content height; `getBoundingClientRect` is the visible box,
-      // which the clamp has already cut to the allowance. Measuring the visible box would say
-      // "never more than the allowance" and nothing would ever fold.
-      const height = Math.max(Number(node.scrollHeight) || 0, node.getBoundingClientRect().height || 0);
-      if (height <= 0) return 0;
-      return Math.max(1, Math.round(height / lineHeight));
-    }
-
     function needsFold(text) {
       const value = String(text || '');
       if (value === '') return false;
@@ -4918,9 +4898,7 @@ window.__ModuleLoader__.load({
         const reviewFailure = reviewFailureOf(entry, opts.t);
         const reasonOpen = opts.isReasonOpen(entry.id);
         const argsText = timelineTextOf(opts.t, entry);
-        // Measured wins over estimated: the estimate only covers the first paint.
-        const argRowsMeasured = opts.measuredRows !== undefined && opts.measuredRows[entry.id];
-        const argFold = Number.isFinite(argRowsMeasured) ? (foldLines() > 0 && argRowsMeasured > foldLines()) : needsFold(argsText);
+        const argFold = needsFold(argsText);
         const argOpen = typeof opts.isArgsOpen === 'function' ? opts.isArgsOpen(entry.id) : false;
         const mark = entry.outcome === 'rejected' ? '×' : (entry.outcome === 'allowed-once' ? '✓' : '·');
         return h('div', {
@@ -4967,9 +4945,6 @@ window.__ModuleLoader__.load({
                 h('span', {
                   className: 'ah-args' + (argOpen === false && argFold === true ? ' ah-args-fold' : ''),
                   key: 'args',
-                  // Measured after layout: `getBoundingClientRect` counts the clamped rows too,
-                  // so this reads the FULL height even while the clamp hides most of it.
-                  ref: function (node) { if (node !== null) opts.measureArgs(entry.id, node); },
                 }, argsText === '' ? '—' : argsText),
                 deltaChip(rowDelta(entry), 'delta')
               ),
@@ -5135,17 +5110,26 @@ window.__ModuleLoader__.load({
       const argState = React.useState({});
       const argRows = argState[0];
       const setArgRows = argState[1];
-      // id -> measured visual rows. Filled after layout; the estimate covers the first paint.
-      const measureState = React.useState({});
-      const measuredRows = measureState[0];
-      const setMeasuredRows = measureState[1];
-      const measureArgs = function (id, node) {
-        const rows = measuredRowsOf(node);
-        if (rows <= 0) return;
-        if (measuredRows[id] === rows) return;
-        const next = Object.assign({}, measuredRows);
-        next[id] = rows;
-        setMeasuredRows(next);
+      // id -> how many visual rows the pane gives one row of text at the current width.
+      // `-1` means "measured, and it does not fit" (the pane is too narrow to say).
+      const fitState = React.useState({});
+      const rowsPerPane = fitState[0];
+      const setRowsPerPane = fitState[1];
+      /**
+       * Count how many rows a pane-height strip yields. Called from a ref, after layout.
+       *
+       * This only READS. The earlier version measured the args element and wrote the result
+       * back through setState, which re-rendered the row, which re-ran the ref — an unbounded
+       * render loop that took the whole page down.
+       */
+      const measurePane = function (node) {
+        if (node === null || node === undefined) return;
+        if (typeof node.getBoundingClientRect !== 'function') return;
+        const height = node.getBoundingClientRect().height;
+        if (height <= 0) return;
+        const rows = Math.max(1, Math.floor(height / ARGS_LINE_HEIGHT));
+        if (rowsPerPane.pane === rows) return;
+        setRowsPerPane({ pane: rows });
       };
       const isArgsOpen = function (id) { return argRows[id] === true; };
       const toggleArgs = function (id) {
@@ -5322,8 +5306,8 @@ window.__ModuleLoader__.load({
         isReasonOpen: isReasonOpen,
         isArgsOpen: isArgsOpen,
         toggleArgs: toggleArgs,
-        measureArgs: measureArgs,
-        measuredRows: measuredRows,
+        measurePane: measurePane,
+        rowsPerPane: rowsPerPane.pane,
         openDiff: openDiff,
         copyRow: copyRow,
         toggleReason: toggleReason,

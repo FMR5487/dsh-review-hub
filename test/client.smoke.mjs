@@ -181,6 +181,14 @@ export const cases = [
 				// this guard: nothing ever executed the component that broke.
 				mod.__test.store.settingsOpen = true;
 				try {
+					// A `ref` callback that calls setState runs on every render and re-renders: an
+					// unbounded loop that takes the page down (2026-12-01). Rendering the approval page
+					// must not throw, and the source must not wire a ref to a state setter.
+					const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+					const refBodies = Array.from(src.matchAll(/ref:\s*function\s*\(node\)\s*\{([^}]*)\}/g), function (m) { return m[1]; });
+					for (const body of refBodies) {
+						assertTrue(/set[A-Z]\w*\(/.test(body) === false, 'ref 回调里不能直接 setState（会无限重渲染）: ' + body.trim());
+					}
 					const panel = mod.__test.settingsPanel({ locale: 'dsh-review-hub' });
 					assertTrue(panel !== null && panel !== undefined, '设置面板必须能渲染');
 					// The per-session pin is a quiet line that expands, not a full-width switch: a switch at
