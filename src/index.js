@@ -823,17 +823,11 @@ async function answerer(request, next) {
 				// Handover already asked the human: reuse that answer instead of asking twice.
 				// The human options are on screen from here on: the panel is opening above the
 				// composer, so the dock's waiting card must hand the row to the floating one.
-				// The reviewer produced no verdict. `aiFailurePolicy` decides what that means:
-				// 'ask' (the default) hands it to the human, 'unavailable' lets the call fail closed.
-				// This was stored and never read since it was added — a setting with no effect is
-				// worse than a missing one, because the panel says it is in force.
-				const reviewFailed = verdict === undefined || (verdict.source !== 'ai' && verdict.source !== 'cache');
-				if (humanOutcome === undefined && reviewFailed === true && settings?.aiFailurePolicy === 'unavailable') {
-					row.aiSkip = 'ai-failure:unavailable';
-				}
-				const needHuman = humanOutcome === undefined && (reviewFailed === false || settings?.aiFailurePolicy !== 'unavailable');
-				if (needHuman === true) row.humanAsked = true;
-				const chainOutcome = humanOutcome !== undefined ? humanOutcome : (needHuman === true ? await ask() : 'unavailable');
+				// No reviewer verdict means the human decides. Always — this is not a setting: a call
+				// nobody judged must not be answered "unavailable" on the caller's behalf, and no
+				// configuration should be able to make the panel silently drop an approval.
+				if (humanOutcome === undefined) row.humanAsked = true;
+				const chainOutcome = humanOutcome !== undefined ? humanOutcome : await ask();
 				const elapsed = Date.now() - started;
 				outcome = typeof chainOutcome === 'string' ? chainOutcome : 'unavailable';
 				if (outcome === 'unavailable' || outcome === 'cancelled') decidedBy = 'fallback';

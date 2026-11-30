@@ -583,7 +583,8 @@ export const cases = [
 			// not a verdict 5、max-tokens 2、aborted 2。每一种都要有中文说法。
 			assertEqual(bag.reviewFailureOf({ aiError: 'reviewer ended with error' }, te), 'row.aiEndedError', '以错误结束');
 			assertEqual(bag.reviewFailureOf({ aiError: 'reviewer ended with max-tokens' }, te), 'row.aiEndedTokens', '被截断');
-			assertEqual(bag.reviewFailureOf({ aiError: 'reviewer ended with aborted' }, te), 'row.aiEndedAborted', '被中止');
+			// 被中止不是失败：人工先答了，评审被主动取消。报成「AI 没给出判决」会让人以为出了故障。
+			assertEqual(bag.reviewFailureOf({ aiError: 'reviewer ended with aborted' }, te), '', '被中止不报为失败');
 			assertEqual(bag.reviewFailureOf({ aiError: 'reviewer ended with content-filter' }, te), 'row.aiEndedFiltered', '被内容过滤');
 			assertEqual(bag.reviewFailureOf({ aiError: 'reviewer ended with weird' }, te), 'row.aiEndedOther:weird', '认不出的结束原因带出原文');
 			assertEqual(bag.reviewFailureOf({}, te), '', '没错误就没有这一行');

@@ -64,7 +64,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	 */
 	fileAutoPass: Object.freeze({}),
 	threshold: 3,
-	aiFailurePolicy: 'ask',
 	// How long the reviewer may run before we hand the decision to the human anyway.
 	// 0 disables the handover, leaving reviewTimeoutMs as the only guard.
 	humanFirstMs: 8000,
@@ -333,7 +332,6 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 		if (patch[key] === undefined || patch[key] === null) continue;
 		next[key] = clampInt(patch[key], bounds, next[key]);
 	}
-	if (patch.aiFailurePolicy === 'ask') next.aiFailurePolicy = 'ask';
 	if (typeof patch.reviewerModel === 'string') next.reviewerModel = patch.reviewerModel.slice(0, 120);
 	// The whole map, not one key: the panel writes the session -> lane table as it
 	// stands, so an entry that is missing here is an entry the human removed.

@@ -322,8 +322,6 @@ window.__ModuleLoader__.load({
       'setting.notifyHandoverNote': '审批交给你的那一刻就弹通知，不等 AI 出结论。默认关：AI 有结果（建议人工 / 超时 / 错误）时本来就会弹',
       'setting.aiEnv': '带上环境信息',
       'setting.aiEnvNote': '工作目录、是否 git 仓库、参数里每个路径在工作区内还是外。\n约 +35~70 Token（每个路径一行）。不额外调用模型，也不读文件内容。',
-      'setting.aiFailurePolicy': '评审没给出结论时交给我',
-      'setting.aiFailurePolicyNote': '开启：模型失败（超时、输出被截断、回复不是判决）时转人工，你还能决定。\n关闭：直接按「不可用」失败，调用被宿主拒绝——省一次打扰，但你可能不知道为什么没跑成。',
       'setting.aiContextNote': '把环境和最近几轮对话带进评审中，仅作背景。\n关掉时模型只看得到命令与参数；增加的 token 上限由设置决定',
       'setting.contextTurnsNote': '带几轮。0 = 不带上下文。默认 2，范围 0–10',
       'setting.contextTokensNote': '最多多少 token，超出先丢最早一轮。默认 1500',
@@ -707,8 +705,6 @@ window.__ModuleLoader__.load({
       'setting.notifyHandoverNote': 'Toast the moment an approval reaches you, without waiting for the reviewer. Off by default: a toast already fires when the reviewer finishes (suggests a human / timed out / failed)',
       'setting.aiEnv': 'Send the environment',
       'setting.aiEnvNote': 'Working directory, whether it is a git repository, and where each path lands.\nAbout +35~70 tokens (one line per path). No extra model call, no file contents read.',
-      'setting.aiFailurePolicy': 'Ask me when the reviewer gives no verdict',
-      'setting.aiFailurePolicyNote': 'On: a failed review (timeout, truncated reply, reply that is not a verdict) goes to you, so you can still decide.\nOff: the call fails closed as unavailable — one less interruption, but you may never learn why it did not run.',
       'setting.aiContextNote': 'Sends the environment and the last few turns to the reviewer, as background only.\nWhile off, the model sees only the command and its arguments; the ceiling is set below',
       'setting.contextTurnsNote': 'Turns to include. 0 = no context. Default 2, range 0-10',
       'setting.contextTokensNote': 'Cap in tokens; past it the oldest turn goes first. Default 1500',
@@ -1685,7 +1681,10 @@ window.__ModuleLoader__.load({
       // 'aborted' (2). Mapping only two of the five left the rest printing raw English.
       if (raw === 'reviewer ended with error') return t('row.aiEndedError');
       if (raw === 'reviewer ended with max-tokens') return t('row.aiEndedTokens');
-      if (raw === 'reviewer ended with aborted') return t('row.aiEndedAborted');
+      // Not a failure: the human answered first and the review was cancelled on purpose. A row
+      // that says "AI did not give a verdict" about a decision the human already made reads as a
+      // fault report, and there is nothing to report.
+      if (raw === 'reviewer ended with aborted') return '';
       if (raw === 'reviewer ended with content-filter') return t('row.aiEndedFiltered');
       if (raw.startsWith('reviewer ended with ')) return t('row.aiEndedOther', { why: raw.slice(20).trim() });
       return raw;
@@ -1908,6 +1907,26 @@ window.__ModuleLoader__.load({
      */
     /** Characters one rendered row holds. MEASURED — see `visualRowsOf`. */
     const ARGS_COLS = 64;
+
+    /**
+     * How many visual rows this element actually occupies, measured after layout.
+     *
+     * The character-based estimate below is a guess about font metrics; this reads the real
+     * thing. It exists because the guess was wrong in both directions — one 1878-char command
+     * folded after two rows, and a 900-char one that rendered as nine rows was left open.
+     * Returns 0 when the element cannot be measured yet (first paint, detached node).
+     */
+    function measuredRowsOf(node) {
+      if (node === null || node === undefined || typeof node.getBoundingClientRect !== 'function') return 0;
+      const lineHeight = parseFloat(window.getComputedStyle(node).lineHeight);
+      if (Number.isFinite(lineHeight) === false || lineHeight <= 0) return 0;
+      // `scrollHeight` is the FULL content height; `getBoundingClientRect` is the visible box,
+      // which the clamp has already cut to the allowance. Measuring the visible box would say
+      // "never more than the allowance" and nothing would ever fold.
+      const height = Math.max(Number(node.scrollHeight) || 0, node.getBoundingClientRect().height || 0);
+      if (height <= 0) return 0;
+      return Math.max(1, Math.round(height / lineHeight));
+    }
 
     function needsFold(text) {
       const value = String(text || '');
@@ -3368,7 +3387,7 @@ window.__ModuleLoader__.load({
       // a button rather than as part of the label's punctuation, and lift it to the text's optical
       // centre (measured: label centre 227.5, icon centre 227.0 before the nudge).
       '.ah-row-reason-ai-fail .ah-row-reason-head{align-items:center;gap:7px}',
-      '.ah-row-reason-ai-fail .ah-prompt-btn{margin:-1px 0 0;padding:0 2px}',
+      '.ah-row-reason-ai-fail .ah-prompt-btn{margin:-1px 0 0 -6px;padding:0 2px}',
       // Baseline-aligned with the label and inheriting its size: the smaller font sat
       // its glyphs a pixel off the label it belongs to.
       '.ah-risk{font-size:inherit;line-height:inherit;white-space:nowrap}',
@@ -3399,7 +3418,7 @@ window.__ModuleLoader__.load({
   // The shared .ah-icon-btn is a 24x24 square and the reason row aligns on the baseline, so it
   // sat visibly below the words it belongs to. No frame of its own: the button is only a hit
   // area, centred on the line, and the icon carries the shape (2026-11-18).
-  '.ah-prompt-btn{width:auto;height:18px;padding:0 3px;margin-left:-4px;border:0;border-radius:5px;background:transparent;opacity:.6;align-self:center;line-height:0;transition:opacity .12s ease}',
+  '.ah-prompt-btn{width:auto;height:18px;padding:0 3px;border:0;border-radius:5px;background:transparent;opacity:.6;align-self:center;line-height:0;transition:opacity .12s ease}',
   '.ah-prompt-btn:hover{opacity:1}',
       '.ah-risk-exempt{color:var(--dsw-alias-label-tertiary,#9aa0a6);font-weight:700}',
       // Fake conversation page: the card is previewed where it will actually live.
@@ -3539,6 +3558,8 @@ window.__ModuleLoader__.load({
       '.ah-group + .ah-group{border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group-head{display:flex;align-items:center;gap:8px;width:100%;padding:6px 2px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:none;cursor:pointer;font-size:11.5px;font-weight:600;letter-spacing:.02em;text-align:left;color:var(--dsw-alias-label-secondary,#b6bcc4)}',
       '.ah-group-head:hover{color:var(--dsw-alias-label-primary,#fff)}',
+      // Only the failure head pulls its icon in: the label is followed by a colon and then a lone
+      // glyph, and the head's 6px gap reads as a hole there. Ordinary rows keep their spacing.
       '.ah-group-title{flex:1 1 auto;min-width:0;font-weight:700;font-size:12px;color:var(--dsw-alias-label-primary,#fff)}',
       '.ah-group-body{display:flex;flex-direction:column;gap:2px;margin-left:9px;padding-left:11px;border-left:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28))}',
       '.ah-group-shut{padding-bottom:2px}',
@@ -4586,7 +4607,7 @@ window.__ModuleLoader__.load({
       };
       /** Everything the three groups above own: what a snapshot copies. */
       const SNAPSHOT_FIELDS = [
-        'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs', 'aiFailurePolicy',
+        'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
         'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens',
         'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
         'rulesEnabled',
@@ -4783,11 +4804,6 @@ window.__ModuleLoader__.load({
         // different question — "where am I" versus "what did we just discuss". A missing
         // working directory is a correctness problem, not a budget one.
         row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled', 'aiEnvLocal'), flipSession('aiEnvEnabled', 'aiEnvLocal')),
-        // What a failed review means. Default 'ask': an unreviewed call should be shown to the
-        // human, not silently handed back to the host as unavailable.
-        row('ai-failure-policy', t('setting.aiFailurePolicy'), t('setting.aiFailurePolicyNote'),
-          (config.aiFailurePolicy === 'unavailable') !== true,
-          function () { void savePatch({ aiFailurePolicy: config.aiFailurePolicy === 'unavailable' ? 'ask' : 'unavailable' }); }),
         ] : []),
 
         ]),
@@ -4902,7 +4918,9 @@ window.__ModuleLoader__.load({
         const reviewFailure = reviewFailureOf(entry, opts.t);
         const reasonOpen = opts.isReasonOpen(entry.id);
         const argsText = timelineTextOf(opts.t, entry);
-        const argFold = needsFold(argsText);
+        // Measured wins over estimated: the estimate only covers the first paint.
+        const argRowsMeasured = opts.measuredRows !== undefined && opts.measuredRows[entry.id];
+        const argFold = Number.isFinite(argRowsMeasured) ? (foldLines() > 0 && argRowsMeasured > foldLines()) : needsFold(argsText);
         const argOpen = typeof opts.isArgsOpen === 'function' ? opts.isArgsOpen(entry.id) : false;
         const mark = entry.outcome === 'rejected' ? '×' : (entry.outcome === 'allowed-once' ? '✓' : '·');
         return h('div', {
@@ -4949,6 +4967,9 @@ window.__ModuleLoader__.load({
                 h('span', {
                   className: 'ah-args' + (argOpen === false && argFold === true ? ' ah-args-fold' : ''),
                   key: 'args',
+                  // Measured after layout: `getBoundingClientRect` counts the clamped rows too,
+                  // so this reads the FULL height even while the clamp hides most of it.
+                  ref: function (node) { if (node !== null) opts.measureArgs(entry.id, node); },
                 }, argsText === '' ? '—' : argsText),
                 deltaChip(rowDelta(entry), 'delta')
               ),
@@ -5114,6 +5135,18 @@ window.__ModuleLoader__.load({
       const argState = React.useState({});
       const argRows = argState[0];
       const setArgRows = argState[1];
+      // id -> measured visual rows. Filled after layout; the estimate covers the first paint.
+      const measureState = React.useState({});
+      const measuredRows = measureState[0];
+      const setMeasuredRows = measureState[1];
+      const measureArgs = function (id, node) {
+        const rows = measuredRowsOf(node);
+        if (rows <= 0) return;
+        if (measuredRows[id] === rows) return;
+        const next = Object.assign({}, measuredRows);
+        next[id] = rows;
+        setMeasuredRows(next);
+      };
       const isArgsOpen = function (id) { return argRows[id] === true; };
       const toggleArgs = function (id) {
         const next = Object.assign({}, argRows);
@@ -5289,6 +5322,8 @@ window.__ModuleLoader__.load({
         isReasonOpen: isReasonOpen,
         isArgsOpen: isArgsOpen,
         toggleArgs: toggleArgs,
+        measureArgs: measureArgs,
+        measuredRows: measuredRows,
         openDiff: openDiff,
         copyRow: copyRow,
         toggleReason: toggleReason,

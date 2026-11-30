@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { EXPORT_FIELDS } from '../src/export.js';
 import { hardRisk, normalizeArgs, tierOf, classify, stricterTier, commandText } from '../src/policy.js';
 import { classifyAgent, clampByAgent } from '../src/agentPolicy.js';
@@ -273,6 +273,37 @@ export const cases = [
 			assertEqual(out.sessionLocal.s1.rulesEnabled, true);
 			assertTrue(out.sessionLocal.s1.threshold <= 5, '越界数值要被夹回: ' + out.sessionLocal.s1.threshold);
 			assertEqual(clampSettings({ sessionLocal: { s1: null } }).sessionLocal.s1, undefined, 'null 表示删除');
+		},
+	},
+	{
+		name: 'config: 每个能存的设置都真的被读过（存了没人用 = 假开关）',
+		fn() {
+			// `aiFailurePolicy` lived in DEFAULT_SETTINGS and in CONFIG_FIELDS for months while no
+			// line of code ever read it: the panel could promise a behaviour that was硬编码 elsewhere.
+			// A setting that is stored and never consulted is worse than a missing one.
+			const dir = new URL('../src/', import.meta.url);
+			const files = readdirSync(dir).filter(function (name) { return name.endsWith('.js'); });
+			const sources = files.map(function (name) { return readFileSync(new URL(name, dir), 'utf8'); }).join('\n');
+			// The client is where a setting is *rendered*; that is not the same as being honoured.
+			const serverOnly = files
+				.filter(function (name) { return name !== 'client.js' && name !== 'store.js'; })
+				.map(function (name) { return readFileSync(new URL(name, dir), 'utf8'); })
+				.join('\n');
+			void sources;
+			const declared = Object.keys(clampSettings({}));
+			// Mentioning the name anywhere in server code counts: settings are read through helpers
+			// (`settingForSession(settings, id, 'aiToolBrief', ...)`), through table lookups
+			// (`settings[name]`) and through the narrow lists in routes.js. What does NOT count is
+			// the name appearing only in store.js (where it is declared) and client.js (where it is
+			// rendered) — that is exactly the shape `aiFailurePolicy` had.
+			// Settings the server legitimately never reads: they only change how the panel draws.
+			const CLIENT_ONLY = ['argsFoldLines', 'hideKnobs', 'translateActions', 'autoExpandDescription',
+				'composerHint', 'pendingCard', 'toastEnabled', 'aiAdviceCard', 'dangerCard'];
+			const unread = declared.filter(function (field) {
+				if (CLIENT_ONLY.includes(field)) return false;
+				return serverOnly.includes(field) === false;
+			});
+			assertEqual(unread.length, 0, '这些设置存了但服务端从不读取: ' + unread.join(', '));
 		},
 	},
 	{

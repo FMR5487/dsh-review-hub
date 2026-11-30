@@ -455,7 +455,9 @@ export const cases = [
 			assertEqual(clampSettings({ threshold: 99 }).threshold, 5);
 			assertEqual(clampSettings({ threshold: 0 }).threshold, 1);
 			assertEqual(clampSettings({ pollMs: 'abc' }).pollMs, DEFAULT_SETTINGS.pollMs);
-			assertEqual(clampSettings({ aiFailurePolicy: 'deny' }).aiFailurePolicy, 'ask', '不允许配置成 deny');
+			// `aiFailurePolicy` was removed on 2026-11-30: "no verdict means the human decides" is not
+			// a setting any more, so the value has no home and must simply not come back.
+			assertEqual(clampSettings({ aiFailurePolicy: 'deny' }).aiFailurePolicy, undefined, '这个设置已删除');
 			assertEqual(clampSettings({ agentPolicy: { subagent: 'full' } }).agentPolicy.subagent, 'full');
 			assertEqual(clampSettings({ agentPolicy: { subagent: 'nonsense' } }).agentPolicy.subagent, 'strict', '非法档位被忽略');
 			// 文件级放行是逐文件的选择性加入：只保留 true，false/非法键一律丢弃。
