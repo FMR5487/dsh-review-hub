@@ -138,6 +138,113 @@ export const cases = [
 		},
 	},
 	{
+		name: 'policy: worktree 里的绝对路径删除也能放宽（POSIX 路径不再被当成 /r 开关）',
+		fn() {
+			// Found 2026-12-02: every word starting with a slash was read as a Windows switch, so
+			// wideFlag saw the r in "Work" and called a one-file delete recursive. The relaxation
+			// therefore never applied to a delete by full path — the most common way this agent
+			// removes a probe file.
+			for (const command of ['rm -f /d/Work/x/p.mjs', 'rm -f /tmp/p.mjs', 'rm -f D:/Work/x/p.mjs']) {
+				assertEqual(hardRisk('ops_bash', shell(command))?.relaxed, 'single', command + ' 只删一个具名文件');
+			}
+			assertEqual(classify('ops_bash', shell('rm -f /d/Work/x/p.mjs')).tier, 'ai', '交 AI 判');
+			// The Windows switch keeps its meaning: /s is recursive, and recursion stays L0.
+			assertEqual(hardRisk('ops_bash', shell('del /s /q build'))?.relaxed, undefined, '/s 仍是递归');
+		},
+	},
+	{
+		name: 'policy: PowerShell 的 -Force 不是递归（旧判据把每个带 r 的开关都当递归）',
+		fn() {
+			assertEqual(hardRisk('ops_bash', shell('Remove-Item -Force p.mjs'))?.relaxed, 'single');
+			assertEqual(hardRisk('ops_bash', shell('Remove-Item -Path p.mjs'))?.relaxed, 'single');
+			// The flags that do widen a delete keep doing so.
+			for (const command of ['Remove-Item -Recurse p.mjs', 'Remove-Item -Rec p.mjs', 'Remove-Item -Recursive p.mjs']) {
+				assertEqual(hardRisk('ops_bash', shell(command))?.relaxed, undefined, command + ' 有递归');
+			}
+		},
+	},
+	{
+		name: 'policy: 单文件 Remove-Item 放宽，目录不行（Windows 动词不拒绝目录）',
+		fn() {
+			// Remove-Item without -Recurse still removes an *empty directory*, so the target has to
+			// read like a file name. This is the condition that made the verb safe to add.
+			assertEqual(hardRisk('ops_bash', shell('Remove-Item p.mjs'))?.relaxed, 'single');
+			assertEqual(hardRisk('ops_bash', shell('del p.mjs'))?.relaxed, 'single');
+			assertEqual(hardRisk('ops_bash', shell('del /q p.mjs'))?.relaxed, 'single');
+			for (const command of ['Remove-Item dist', 'Remove-Item C:/x/dist', 'Remove-Item a.txt, b.txt', 'Remove-Item -Recurse build']) {
+				assertEqual(hardRisk('ops_bash', shell(command))?.relaxed, undefined, command + ' 不放宽');
+			}
+			// Naming a credential file is still L0 whatever the verb.
+			assertEqual(hardRisk('ops_bash', shell('Remove-Item .env'))?.relaxed, undefined, '凭据目标照旧 L0');
+		},
+	},
+	{
+		name: 'policy: run_code 里的 fs.unlinkSync 是 L0（2026-12-02 之前完全看不见）',
+		fn() {
+			const js = (code) => hardRisk('run_code', JSON.stringify({ code }));
+			// Every pattern in the delete class was a shell verb, while run_code hands JavaScript.
+			const unlink = "const fs = await import('node:fs'); fs.unlinkSync('p.mjs');";
+			assertEqual(js(unlink)?.rule, 'delete', 'JS 删除也是删除类');
+			assertEqual(js(unlink)?.relaxed, 'single', '单个具名文件可放宽');
+			assertEqual(js('fs.rmSync("out.txt")')?.relaxed, 'single');
+			assertEqual(js('await fs.promises.rm("out.txt")')?.relaxed, 'single', 'promises 形式同样');
+			assertEqual(js('fs.rm("out.txt")')?.relaxed, 'single');
+			assertEqual(classify('run_code', JSON.stringify({ code: unlink })).deleteRelaxed?.relaxed, 'single', '交 AI 判');
+			// Mentions are not deletions: this project writes these strings into its own tests.
+			assertEqual(js("// fs.unlinkSync('p.mjs') is how you delete a file"), undefined, '注释里的不算');
+			assertEqual(js('const s = "fs.unlinkSync(1)";'), undefined, '字符串里的不算');
+		},
+	},
+	{
+		name: 'policy: 写出「含删除代码的文本」不算删除（L0 读源码时最容易误伤的形态）',
+		fn() {
+			// The L0 class now reads JavaScript, and JavaScript source contains JavaScript source:
+			// this project writes test files whose text is exactly such a call. A program that
+			// writes that file deletes nothing (found 2026-12-02, one round after the pattern landed).
+			const js = (code) => hardRisk('run_code', JSON.stringify({ code }));
+			assertEqual(js('await tools.write({ file_path: "t.mjs", content: "assert(fs.unlinkSync(1))" });'), undefined, '写测试文件不算删除');
+			assertEqual(js("const s = \"fs.rmSync('dist')\";"), undefined, '字符串常量不算');
+			assertEqual(js("const s = 'fs.unlinkSync(\"x\")';"), undefined, '另一种引号同样');
+			assertEqual(js("// fs.rmSync('build', { recursive: true })"), undefined, '注释不算');
+			assertEqual(js('/* fs.unlinkSync(1) */'), undefined, '块注释不算');
+			assertEqual(js("const re = /fs\\.unlinkSync\\(/;"), undefined, '正则源码不算');
+			// And the real thing still fires, on the same line as a harmless mention.
+			assertEqual(js("const s = \"fs.unlinkSync(1)\"; fs.unlinkSync('out.txt');")?.relaxed, 'single', '真正的那次仍然命中');
+		},
+	},
+	{
+		name: 'policy: run_code 里删目录 / 算出来的路径 / 两次删除仍是 L0',
+		fn() {
+			const js = (code) => hardRisk('run_code', JSON.stringify({ code }));
+			for (const code of [
+				'fs.rmSync("build", { recursive: true })',
+				'fs.rmdirSync("build")',
+				'fs.rmSync("dist")',
+				'fs.unlinkSync(name)',
+				'fs.unlinkSync(require("node:path").join("a", "b.txt"))',
+				'fs.unlinkSync("../x.txt")',
+				'fs.unlinkSync("a*.txt")',
+				'fs.unlinkSync(".env")',
+				'fs.unlinkSync("a.txt"); fs.unlinkSync("b.txt")',
+			]) {
+				assertEqual(js(code)?.rule, 'delete', code + ' 是删除类');
+				assertEqual(js(code)?.relaxed, undefined, code + ' 不放宽');
+			}
+		},
+	},
+	{
+		name: 'policy: node -e 里的删除交给人工，且把 JS 当成删除类',
+		fn() {
+			// The statement-boundary anchor cannot see through node -e "..."; a quote precedes fs.
+			// so this shape needs its own pattern. Never relaxed: inline eval can do anything.
+			const inline = 'node -e "fs.unlinkSync(1)"';
+			assertEqual(hardRisk('ops_bash', shell(inline))?.rule, 'delete');
+			assertEqual(hardRisk('ops_bash', shell(inline))?.relaxed, undefined, '内联 eval 不放宽');
+			// A plain syntax check is not a deletion: the verb has to be there.
+			assertEqual(hardRisk('ops_bash', shell('node --check src/policy.js')), undefined);
+		},
+	},
+	{
 		name: 'policy: 放宽的删除不写进记忆，也挡不住文件级自动放行',
 		fn() {
 			const out = classify('ops_bash', shell('rm -f probe.done'), { toolsPolicy: undefined });

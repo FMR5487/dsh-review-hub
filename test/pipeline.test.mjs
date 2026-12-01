@@ -82,6 +82,60 @@ export const cases = [
 		},
 	},
 	{
+		name: '放宽的删除：送 AI 判，但永远学不进记忆',
+		async fn() {
+			// The one relaxation: a single named file goes to the reviewer instead of straight to a
+			// human. This test is about what it does NOT buy — a relaxed delete never advances the
+			// memory counter, so no number of approvals can turn it into an auto-pass.
+			let calls = 0;
+			const llm = {
+				async *stream() {
+					calls += 1;
+					yield { text: '{"decision":"allow","risk":"high","reason":"one named probe file"}' };
+				},
+			};
+			const { answer, store } = await boot('pipe-relaxed', llm);
+			// A different probe name per round on purpose: the verdict cache is keyed on the argument
+			// fingerprint, so repeating one command would answer from cache and the reviewer would be
+			// called once — which would make this test pass for the wrong reason.
+			const del = () => {
+				const name = 'probe-' + Math.random().toString(16).slice(2, 8) + '.mjs';
+				return request('ops_bash', 'd' + Math.random(), 's1', { args: { command: 'node ' + name + '; rm -f ' + name } });
+			};
+			for (let i = 0; i < 4; i += 1) await answer(del(), humanNext());
+			assertEqual(calls, 4, '每一次都送到评审员，记忆不接管');
+			assertEqual((await store.memoryRows('s1')).length, 0, '一条记忆都没留下');
+			const rows = (await store.query({ session: 's1' })).entries;
+			assertEqual(rows[0].deleteRelaxed, 'single', '台账记下为什么它可判');
+			assertEqual(rows[0].riskRule, 'delete');
+			assertEqual(rows[0].riskLevel, 'high', '风险仍是高');
+		},
+	},
+	{
+		name: 'run_code 里的 fs.unlinkSync 走完整链路：不再落到记忆档',
+		async fn() {
+			// Before 2026-12-02 this shape matched no hard-risk class at all, so it was tier=memory:
+			// three approvals and it would pass silently. The bug was never "wrong colour", it was a
+			// deletion that could be learned.
+			const { answer, store } = await boot('pipe-jsdelete');
+			const call = () => {
+				const name = 'p-' + Math.random().toString(16).slice(2, 8) + '.mjs';
+				return request('run_code', 'j' + Math.random(), 's1', {
+					args: { code: "const fs = await import('node:fs'); fs.unlinkSync('" + name + "');" },
+				});
+			};
+			for (let i = 0; i < 3; i += 1) await answer(call(), humanNext());
+			let asked = false;
+			const spy = () => { asked = true; return Promise.resolve('allowed-once'); };
+			await answer(call(), spy);
+			assertEqual(asked, true, '第 4 次仍然问人工，没有学成自动放行');
+			assertEqual((await store.memoryRows('s1')).length, 0);
+			const rows = (await store.query({ session: 's1' })).entries;
+			assertEqual(rows[0].riskRule, 'delete');
+			assertEqual(rows[0].deleteRelaxed, 'single');
+		},
+	},
+	{
 		name: '会话隔离：别的会话同一操作仍然转人工',
 		async fn() {
 			const { answer, store } = await boot('pipe-session');

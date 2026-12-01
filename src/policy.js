@@ -1,8 +1,8 @@
 /**
  * The chain this file implements, in the project's own naming:
  *
- *   L0 硬风险（本文件 CLASSES 的正则）→ L1 粗筛（coarseKeyOf：未知工具的键名形状）
- *   → 记忆 → 文件级 → AI（含 C 准入）→ 人工
+ *   L0 硬风险（本文件 CLASSES 的正则）→ 规则 deny/ask → L1 粗筛（coarseKeyOf：未知工具的键名形状）
+ *   → 记忆 → 文件级 → 规则 allow → AI（含 C 准入）→ 人工
  *
  * L0 与 L1 都是确定性判定；区别是 L0 读命令正文、对任何工具生效，L1 只读参数「键名」、
  * 只对没有档位的陌生工具生效。
@@ -109,6 +109,41 @@ const SYSTEM_LEVEL = [
 	/\b(shutdown|Restart-Computer|Stop-Computer)\b/i,
 ];
 
+/**
+ * One JavaScript deletion: the API and its opening paren, nothing else.
+ *
+ * Named separately because two places need it — the L0 class decides *whether* this is a deletion,
+ * and `jsDeleteTarget` decides whether its single target can be read off the line. Two copies of
+ * such a pattern drift apart the first time someone narrows one of them.
+ *
+ * The verb is its own capture group so the relaxation reads an identifier rather than the boundary
+ * characters a match necessarily swallows (`; fs.unlinkSync(` starts with `; `).
+ */
+const JS_DELETE = /(?:^|[;{}()&|=]|\bawait\b|\breturn\b)\s*((?:fs\s*\.\s*(?:promises\s*\.\s*)?)?(?:unlinkSync|unlink|rmSync|rmdirSync|rmdir|rm))\s*\(/m;
+
+/**
+ * JS_DELETE, but only where it is really code.
+ *
+ * A regex entry would fire on a *mention*: `write({content: "assert(fs.unlinkSync('x'))"})` writes a
+ * test file and deletes nothing, yet the text of the arguments contains the call (2026-12-02). The
+ * class loop only ever calls `.test`, so this keeps the shape of a pattern while answering the
+ * question the pattern cannot: is the cursor inside a string or a comment? The scanner behind it is
+ * defined further down, and hoisting is what lets the table above mention it.
+ */
+const JS_DELETE_IN_CODE = { test: (text) => jsDeleteAt(String(text)) >= 0 };
+
+/** The verbs whose one-target form may be relaxed: the file removers, never the directory ones. */
+const JS_FILE_VERBS = /^(?:fs\s*\.\s*(?:promises\s*\.\s*)?|)(?:unlinkSync|unlink|rmSync|rm)$/;
+
+/**
+ * JavaScript handed to a shell: `node -e "..."`, `node --eval '...'`.
+ *
+ * The quote in front of `fs.` defeats the statement-boundary anchor above, so this shape needs its
+ * own pattern. It is never relaxed: one line of inline eval can do anything, and "which single file
+ * does it remove" is not a question that line answers.
+ */
+const JS_EVAL_DELETE = /\bnode\s+(?:-e|--eval)\b[^\n]*(?:\bfs\b|\bunlinkSync\b|\brmSync\b|\brmdirSync\b|\bunlink\b)/i;
+
 /** Deletion, in every dialect this host can see. */
 const DELETE = [
 	// Bare forms too: `rm file.txt` is the most common deletion there is, and requiring
@@ -130,6 +165,20 @@ const DELETE = [
 	/\bgit\s+clean\b[^\n]*\s-[a-z]*[xdf]/i,
 	/\bunlink\b/i,
 	/\bshred\b/i,
+	// JavaScript deletes, and they were invisible until 2026-12-02: every pattern above is a shell
+	// verb, while `run_code` hands this table JavaScript source. `fs.unlinkSync("p.mjs")` matched
+	// nothing at all — no L0, no reviewer, straight to the memory tier.
+	//
+	// A *call shape* (`name(`) at a statement boundary, and only where that shape is really code —
+	// the literal scanner below refuses a comment, a quoted sample or a regex source, because this
+	// project writes such mentions into its own tests and fixtures. A computed argument still matches
+	// here; it just never qualifies for the relaxation, which is the same "`$(pwd)/x` is L0" rule the
+	// shell side already follows.
+	JS_DELETE_IN_CODE,
+	// The same deletion one layer down: `node -e "..."` hands JavaScript to a shell tool, where the
+	// statement-boundary anchor above cannot see it (a quote precedes `fs.`). Never relaxed: inline
+	// eval can do anything, so the whole command is a human's.
+	JS_EVAL_DELETE,
 ];
 
 /**
@@ -267,10 +316,21 @@ function matchesExempt(text, exempt) {
  * can be approved and can never be learned into an auto-pass (2026-11-26).
  */
 const DELETE_VERBS = new Set(['rm', 'del', 'erase', 'unlink', 'rmdir', 'remove-item', 'ri']);
-// The verbs this relaxation may cover. `rmdir` obviously not; `Remove-Item` neither, because
-// without `-Recurse` it still removes an *empty directory*, and "is this a file or a folder"
-// cannot be read off the command line. `rm`/`del`/`erase`/`unlink` refuse a directory outright.
-const FILE_ONLY_VERBS = new Set(['rm', 'unlink']);
+// The verbs this relaxation may cover. `rmdir` obviously not. `rm` and `unlink` refuse a directory
+// outright, so "this is one file" is true of every line they can run.
+//
+// `del`/`erase` and `Remove-Item` are the Windows family, and they do NOT refuse a directory: with
+// no `-Recurse` they still remove an *empty* one. They joined this set on 2026-12-02 under one
+// extra condition, stated in `FILE_MARK` below — the target must look like a file name. Without
+// that test `Remove-Item dist` and `Remove-Item p.mjs` are indistinguishable from the command line,
+// and the first one is a directory removal.
+const FILE_ONLY_VERBS = new Set(['rm', 'unlink', 'del', 'remove-item']);
+// A last path segment carrying a dot: `p.mjs` is a file, `dist` may be an empty directory. Crude on
+// purpose — the point is not to classify every name, it is to refuse every name that could be a
+// directory, and a directory with a dot in it is rare enough to be a separate decision later.
+const FILE_MARK = /\./;
+/** The verbs that need `FILE_MARK` to say "this is a file": they remove an empty directory too. */
+const WINDOWS_ONLY_VERBS = new Set(['del', 'remove-item']);
 // A wildcard, a brace, or a shell substitution: all shapes whose target is computed at run
 // time, so "which single file is this" is not answerable by reading the line.
 const GLOB_SHAPE = /[*?\[\]{}]/;
@@ -284,17 +344,46 @@ function statementsOf(command) {
 		.filter((part) => part !== '');
 }
 
+/**
+ * Is this word a Windows switch rather than a path?
+ *
+ * `del /s /q build` and `rm -f /tmp/p.mjs` both start a word with a slash, and reading the second
+ * as a switch meant every POSIX absolute path was parsed as a flag — `rm -f /d/Work/x/p.mjs`
+ * reported "recursive" merely because `work` contains an `r`, so a delete by full path could
+ * never be relaxed (found 2026-12-02 while widening the Windows family). A real switch is short
+ * and carries no second separator.
+ */
+function isSwitch(word) {
+	if (word.charAt(0) !== '/') return false;
+	const body = word.slice(1);
+	if (body.indexOf('/') >= 0 || body.indexOf('\\') >= 0) return false;
+	return body.length > 0 && body.length <= 3;
+}
+
 /** The bare words of one statement, quotes stripped. */
 function wordsOf(statement) {
 	return statement.split(/\s+/).map((word) => word.replace(/^["']|["']$/g, '')).filter((word) => word !== '');
 }
 
-/** A flag that widens a delete: recursion, subdirectories, or a forced tree walk. */
-function wideFlag(word) {
-	const flag = word.toLowerCase().replace(/^[-/]+/, '');
-	if (flag.indexOf('recurse') >= 0) return true;
-	if (flag === 's') return true;
-	return /r/.test(flag);
+/**
+ * A flag that widens a delete: recursion, subdirectories, or a forced tree walk.
+ *
+ * The test has to know the verb, because the two families spell recursion differently and both
+ * mix it in with flags that do not widen anything:
+ *
+ *   PowerShell  `-Recurse` (abbreviatable to `-Rec`), `del /s`. `-Force` widens nothing — but it
+ *               contains an `r`, so the old "any r in the flag" test called `Remove-Item -Force`
+ *               recursive and kept every such delete out of the relaxation forever.
+ *   POSIX       short flags bundle (`-rf`), long ones do not (`--force`, `--recursive`).
+ */
+function wideFlag(word, verb) {
+	const raw = word.toLowerCase().replace(/^[-/]+/, '').replace(/:.*$/, '');
+	if (raw === '') return false;
+	if (WINDOWS_ONLY_VERBS.has(verb) === true) return raw.startsWith('rec') === true || raw === 's';
+	// A long flag names one thing, so only its own name counts.
+	if (/^(rec|recursive)$/.test(raw) === true) return true;
+	if (raw.length > 1 && /^[a-z]{3,}$/.test(raw) === true) return raw.startsWith('rec') === true;
+	return /r/.test(raw);
 }
 
 /** `> file` / `>> file` / `tee file`: the shapes that write a scratch file in the same line. */
@@ -319,8 +408,8 @@ function plainDeleteTarget(statement) {
 	if (FILE_ONLY_VERBS.has(verb) === false) return '';
 	const targets = [];
 	for (const word of words.slice(1)) {
-		if (word.charAt(0) === '-' || word.charAt(0) === '/') {
-			if (wideFlag(word) === true) return '';
+		if (word.charAt(0) === '-' || isSwitch(word) === true) {
+			if (wideFlag(word, verb) === true) return '';
 			continue;
 		}
 		targets.push(word);
@@ -331,6 +420,134 @@ function plainDeleteTarget(statement) {
 	if (COMPUTED_SHAPE.test(target) === true) return '';
 	if (target.indexOf('..') >= 0) return '';
 	if (target.endsWith('/') || target.endsWith('\\')) return '';
+	// The Windows verbs remove an empty directory too, so their target has to read like a file.
+	// `rm`/`unlink` refuse a directory outright and are exempt from this test.
+	if (WINDOWS_ONLY_VERBS.has(verb) === true && FILE_MARK.test(target.split(/[\\/]/).pop()) === false) return '';
+	return target;
+}
+
+/**
+ * The JavaScript half of deleteRelaxation: the same boundary in a different vocabulary.
+ *
+ *   One deletion, one target, and that target a plain string literal naming a file — no options
+ *   object, no variable, no template with a hole, no `..`, no trailing separator, and the last
+ *   path segment carries a dot so it reads as a file rather than a directory.
+ *
+ * Why the extension test: `fs.rmSync("dist")` and `Remove-Item dist` are the same command as far
+ * as a reader is concerned — neither refuses a directory outright, and neither line says which it
+ * is looking at. Requiring a dot answers it, exactly as `FILE_MARK` does on the shell side:
+ * `p.mjs` is a file, `dist` may be an empty directory.
+ *
+ * Why an options object disqualifies: `fs.rmSync(dir, { recursive: true })` removes a tree with
+ * the same verb as one file. Reading the target is only possible when there is nothing else on
+ * the call — which the anchored `)` in JS_STRING_ARG enforces by construction.
+ *
+ * `rmdir`/`rmdirSync` are absent on purpose: those verbs name directory removal, so there is no
+ * shape of them that removes one file.
+ */
+const JS_STRING_ARG = /^\s*(["'])([^"'`$\\]*)\1\s*\)/;
+
+/**
+ * Where the literals and comments are in a piece of JavaScript.
+ *
+ * The L0 delete class has to read JavaScript source, and JavaScript source *contains* JavaScript
+ * source: this project writes test files whose text is `assert(fs.unlinkSync("x"))`, and a program
+ * that writes such a file must not be read as deleting anything (2026-12-02).
+ *
+ * A real scanner rather than a per-line quote count, because the count fails on the case that
+ * matters most — `write({content: "assert(fs.unlinkSync('x'))"})` puts an *even* number of single
+ * quotes and an *odd* number of double quotes on the line, and the odd one is the outer literal, so
+ * the naive test found the cursor "outside a string" and flagged the write.
+ *
+ * Not handled: regular-expression literals. They are escaped in practice (`/fs\\.unlinkSync\\(/`),
+ * so a deletion spelled inside one does not match the class in the first place.
+ */
+function jsLiteralSpans(code) {
+	const spans = [];
+	const text = String(code);
+	let i = 0;
+	while (i < text.length) {
+		const ch = text.charAt(i);
+		const next = text.charAt(i + 1);
+		if (ch === '/' && next === '/') {
+			const end = text.indexOf('\n', i);
+			i = end < 0 ? text.length : end;
+			spans.push([i, i]);
+			continue;
+		}
+		if (ch === '/' && next === '*') {
+			const end = text.indexOf('*/', i + 2);
+			const stop = end < 0 ? text.length : end + 2;
+			spans.push([i, stop]);
+			i = stop;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === '`') {
+			let j = i + 1;
+			while (j < text.length) {
+				const c = text.charAt(j);
+				if (c === '\\') { j += 2; continue; }
+				if (c === ch) { j += 1; break; }
+				// A plain quote cannot span a newline; stopping there keeps a stray apostrophe from
+				// swallowing the rest of the file.
+				if (ch !== '`' && c === '\n') break;
+				j += 1;
+			}
+			spans.push([i, j]);
+			i = j;
+			continue;
+		}
+		i += 1;
+	}
+	return spans;
+}
+
+/** Does `index` fall inside one of those spans? */
+function inSpans(spans, index) {
+	for (const span of spans) {
+		if (index >= span[0] && index < span[1]) return true;
+	}
+	return false;
+}
+
+/** The first JavaScript deletion that is really code, or -1 when every match sits in a literal. */
+function jsDeleteAt(code) {
+	const spans = jsLiteralSpans(code);
+	const pattern = new RegExp(JS_DELETE.source, 'gm');
+	let match;
+	while ((match = pattern.exec(code)) !== null) {
+		if (inSpans(spans, match.index) === false) return match.index;
+		if (match.index === pattern.lastIndex) pattern.lastIndex += 1;
+	}
+	return -1;
+}
+
+/** The one plain file a JavaScript delete removes, or '' when the shape is wider than that. */
+function jsDeleteTarget(toolName, code) {
+	if (String(toolName ?? '').toLowerCase() !== 'run_code') return '';
+	const spans = jsLiteralSpans(code);
+	const pattern = new RegExp(JS_DELETE.source, 'gm');
+	const heads = [];
+	let match;
+	while ((match = pattern.exec(code)) !== null) {
+		if (inSpans(spans, match.index) === false) {
+			heads.push({ verb: match[1], at: match.index + match[0].length });
+		}
+		if (match.index === pattern.lastIndex) pattern.lastIndex += 1;
+	}
+	// Two deletions are two decisions: "each one is one file" says nothing about the pair.
+	if (heads.length !== 1) return '';
+	const head = heads[0];
+	if (JS_FILE_VERBS.test(String(head.verb).replace(/\s+/g, '')) === false) return '';
+	const arg = JS_STRING_ARG.exec(code.slice(head.at));
+	if (arg === null) return '';
+	const target = arg[2];
+	if (target === '' || GLOB_SHAPE.test(target) === true) return '';
+	if (target.indexOf('..') >= 0) return '';
+	if (target.endsWith('/') || target.endsWith('\\')) return '';
+	if (FILE_MARK.test(target.split(/[\\/]/).pop()) === false) return '';
+	// A credential path is never relaxed, for the same reason `rm -f ~/.ssh/id_rsa` is not.
+	if (isSecretLike(target) === true) return '';
 	return target;
 }
 
@@ -345,7 +562,7 @@ function deletesAnything(statement) {
  *   'scratch' — the single target was written earlier in the same command line.
  *   'single'  — one named plain file, written elsewhere (or not at all).
  */
-function deleteRelaxation(command) {
+function deleteRelaxation(command, toolName) {
 	const statements = statementsOf(command);
 	const written = [];
 	let mode;
@@ -365,7 +582,11 @@ function deleteRelaxation(command) {
 		}
 		for (const name of writtenIn(statement)) written.push(name);
 	}
-	return mode;
+	// Nothing the shell reader recognised: the same deletion may still be sitting there as a
+	// JavaScript call. Checked second, never first: a `run_code` body that also carries a shell verb
+	// is judged by that verb, which is the stricter reading of the two.
+	if (mode !== undefined) return mode;
+	return jsDeleteTarget(toolName, command) === '' ? undefined : 'single';
 }
 
 /** Does any hard-risk class other than `skip` match this text? */
@@ -404,7 +625,7 @@ export function hardRisk(toolName, argsText, options = {}) {
 				// A deletion that also trips another class is not this shape: `rm -f ~/.ssh/id_rsa`
 				// reads as one plain file and is exactly the file a human must see.
 				if (entry.rule === 'delete' && otherClassMatches(entry, text, command, runsCommands) === false) {
-					const how = deleteRelaxation(command !== '' ? command : text);
+					const how = deleteRelaxation(command !== '' ? command : text, toolName);
 					if (how !== undefined) return { rule: entry.rule, label: entry.label, relaxed: how };
 				}
 				// A path the human put on the exempt list is still *reported* as a credential hit —

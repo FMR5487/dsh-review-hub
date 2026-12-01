@@ -859,7 +859,12 @@ async function answerer(request, next) {
 					await store.writeSettings({ aiTools: listed.concat([toolName]) }).catch(() => undefined);
 				}
 			}
-			if (decidedBy === 'human' && outcome === 'allowed-once' && hardRisk === undefined && fp !== undefined && settings?.memoryEnabled === true && store !== undefined) {
+			// `softRisk` is a relaxed delete: it reached the reviewer, but it must never be *learned*.
+			// Without this check the promise the panel prints ("记忆和文件级自动放行都不适用") was false
+			// — the count went up on every approval and the fourth call passed silently (found
+			// 2026-12-02 by the pipeline test that now covers exactly this shape).
+			if (decidedBy === 'human' && outcome === 'allowed-once' && hardRisk === undefined && softRisk === false
+				&& fp !== undefined && settings?.memoryEnabled === true && store !== undefined) {
 				const bumped = await store.memoryBump({
 					sessionId,
 					fingerprint: fp,
@@ -925,7 +930,12 @@ async function answerer(request, next) {
 		// no verdict, hence no aiNote.model) was bucketed as "(unknown)".
 		finished.aiModel = finished.routeModel;
 	}
+	// A relaxed delete has no `hardRisk` (it is reviewable), yet its row must still name the class
+	// that caught it — the panel prints "删除类" from this field, and `deleteRelaxed` only says why
+	// it was reviewable. Without this branch every relaxed row recorded the relaxation but not the
+	// reason, so the ledger could not answer "what kind of call was this" (found 2026-12-02).
 	if (hardRisk !== undefined) finished.riskRule = hardRisk.rule;
+	else if (softRisk === true && deleteRelaxed !== undefined) finished.riskRule = deleteRelaxed.rule;
 	// Who asked, and what that made the row eligible for. Without these two fields the
 	// ledger cannot answer "why did the AI never look at this?", which is exactly the
 	// question a human asks when the pass history looks silent.
