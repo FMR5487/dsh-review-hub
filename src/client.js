@@ -189,6 +189,7 @@ window.__ModuleLoader__.load({
       'setting.workspaceUnknown': '还定位不到这个会话的工作区。工作区随审批记录一起保存，而这个版本之前的记录没有这项——在本工作区触发一次审批后就会出现。',
       'chip.rule': '规则放行',
       'chip.ruleDeny': '规则拒绝',
+      'chip.ruleDenyBold': '拒绝',
       'chip.ruleAsked': '规则问人',
       'row.ruleLabel': '命中规则',
       'row.ruleMissing': '（规则原文未记录，可能是旧版本的行）',
@@ -572,6 +573,7 @@ window.__ModuleLoader__.load({
       'setting.workspaceUnknown': 'The workspace of this session is not known yet. It is recorded alongside approvals, and rows from before this version do not carry it — one approval in this workspace is enough.',
       'chip.rule': 'rule allowed',
       'chip.ruleDeny': 'rule denied',
+      'chip.ruleDenyBold': 'denied',
       'chip.ruleAsked': 'rule asked',
       'row.ruleLabel': 'matched rule',
       'row.ruleMissing': '(rule text not recorded — probably an older row)',
@@ -1378,10 +1380,12 @@ window.__ModuleLoader__.load({
         const label = denied === true ? t('chip.humanDeny') : t('chip.human');
         return { text: label, tone: denied ? 'danger' : 'warn', pre: t('chip.ruleAsked') };
       }
-      // A rule row that decided on its own is a written-down promise: its own dim cyan says so.
+      // A rule row that decided on its own is a written-down promise: cyan says so. A refusal
+      // keeps red — "refused" is the loudest fact on the row — and the label is bold, so the
+      // reason it was refused (a rule) is visible without reading the detail.
       if (by === 'rule') {
-        const text = denied === true ? t('chip.ruleDeny') : t('chip.rule');
-        return { text: text, tone: denied ? 'danger' : 'rule' };
+        if (denied === true) return { text: t('chip.ruleDenyBold'), tone: 'danger', pre: t('chip.ruleDeny') };
+        return { text: t('chip.rule'), tone: 'rule' };
       }
       if (by === 'memory') return { text: t('chip.memory'), tone: 'learn' };
       if (by === 'ai') return { text: denied ? t('chip.aiDeny') : t('chip.ai'), tone: denied ? 'danger' : 'ok' };
@@ -3514,9 +3518,9 @@ window.__ModuleLoader__.load({
       '.ah-tone-muted{color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
       // Cyan (#00ffff) and nothing near it: the AI green and the memory blue both sit next
       // to cyan on the wheel, so this tone is used for rule rows only.
-      '.ah-tone-rule{color:#3fbfbf;background:rgba(0,255,255,.10);border-color:transparent}',
+      '.ah-tone-rule{color:#5fe0e0;background:rgba(0,255,255,.11);border-color:transparent}',
       // The rail tick reads `ah-ink-<tone>`; without this class a rule row drew an ink-less mark.
-      '.ah-ink-rule{color:#3fbfbf}',
+      '.ah-ink-rule{color:#5fe0e0}',
       '.ah-tone-deny{color:#e5534b;background:rgba(229,83,75,.14);border-color:transparent}',
       '.ah-ink-deny{color:#e5534b}',
       '.ah-card-chip-rule{background:rgba(0,255,255,.14);color:#00ffff}',
