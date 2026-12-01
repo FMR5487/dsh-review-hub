@@ -293,6 +293,19 @@ export function clampBoolMap(value) {
 	return out;
 }
 
+/**
+ * What one session's own snapshot may carry: the three groups it sits above.
+ *
+ * A closed list on purpose. A snapshot that absorbed every setting would quietly pin each new
+ * setting to whatever existed the day the session was pinned.
+ */
+export const SESSION_FIELDS = Object.freeze([
+	'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
+	'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
+	'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
+	'rulesEnabled',
+]);
+
 export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	const next = {
 		...DEFAULT_SETTINGS,
@@ -317,7 +330,18 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 			if (typeof id !== 'string' || id === '') continue;
 			if (value === null || value === undefined) { delete merged[id]; continue; }
 			if (typeof value !== 'object' || Array.isArray(value)) continue;
-			merged[id] = clampSettings(value, DEFAULT_SETTINGS);
+			// NOT `clampSettings(value)`: that expands a sparse patch into a full settings document,
+			// recursion included (`sessionLocal` inside `sessionLocal`), and then a snapshot could
+			// never be removed — the client sent an empty table, the server rebuilt a full one.
+			const one = clampSettings(value, DEFAULT_SETTINGS);
+			const kept = {};
+			for (const field of SESSION_FIELDS) {
+				if (Object.prototype.hasOwnProperty.call(value, field) && one[field] !== undefined) kept[field] = one[field];
+			}
+			// A patch that names no field changes nothing. Replacing the entry with `{}` would put a
+			// pinned session into a state where every field silently falls back to the global while
+			// still counting as "pinned".
+			if (Object.keys(kept).length > 0) merged[id] = kept;
 		}
 		next.sessionLocal = merged;
 	}

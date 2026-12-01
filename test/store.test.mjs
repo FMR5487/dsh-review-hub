@@ -455,6 +455,15 @@ export const cases = [
 			assertEqual(clampSettings({ threshold: 99 }).threshold, 5);
 			assertEqual(clampSettings({ threshold: 0 }).threshold, 1);
 			assertEqual(clampSettings({ pollMs: 'abc' }).pollMs, DEFAULT_SETTINGS.pollMs);
+			// A session snapshot is a closed list, and removing one is spelled `null`.
+			// `clampSettings({sessionLocal:{}})` keeps what is stored — an empty table was mistaken
+			// for "delete", so the switch could be turned on and never off.
+			const opened = clampSettings({ sessionLocal: { s1: { rulesEnabled: true } } });
+			assertEqual(Object.keys(opened.sessionLocal.s1).length, 1, '快照只保存被分组的字段，不吸收整份设置');
+			assertEqual(opened.sessionLocal.s1.rulesEnabled, true);
+			const kept = clampSettings({ sessionLocal: { s1: {} } }, opened);
+			assertEqual(kept.sessionLocal.s1.rulesEnabled, true, '空对象是「保持原样」');
+			assertEqual(Object.keys(clampSettings({ sessionLocal: { s1: null } }, opened).sessionLocal).length, 0, 'null 才是删除');
 			// `aiFailurePolicy` was removed on 2026-11-30: "no verdict means the human decides" is not
 			// a setting any more, so the value has no home and must simply not come back.
 			assertEqual(clampSettings({ aiFailurePolicy: 'deny' }).aiFailurePolicy, undefined, '这个设置已删除');

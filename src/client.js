@@ -3560,15 +3560,18 @@ window.__ModuleLoader__.load({
       // what makes "these rows belong together" visible without adding another border.
       // No rule under the hint: the group heading below already separates it, and two lines
       // close together read as one element with a stray divider through it.
-      '.ah-session-pin{margin:-2px 0 4px;padding:0 2px}',
+      '.ah-session-pin{margin:-4px 0 0;padding:0 2px}',
       '.ah-session-pin-toggle{border:0;background:none;padding:3px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:left}',
       '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-primary,#fff);text-decoration:underline}',
-      '.ah-session-pin-body{margin:2px 0 0;padding:6px 0 2px}',
+      '.ah-session-pin-body{margin:2px 0 0;padding:4px 0 6px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group:first-child{border-top:0}',
       // The hint line is not a group, so the group after it was drawing a rule directly under a
       // single line of small text. The heading's own spacing is enough.
       '.ah-session-pin + .ah-group{border-top:0}',
+      // Collapsed: one quiet line, no rule anywhere near it. Open: the body draws its own rule
+      // underneath, which is the only thing separating it from the first group.
+      '.ah-session-pin-body + .ah-group{border-top:0}',
       '.ah-group + .ah-group{border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group-head{display:flex;align-items:center;gap:8px;width:100%;padding:6px 2px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:none;cursor:pointer;font-size:11.5px;font-weight:600;letter-spacing:.02em;text-align:left;color:var(--dsw-alias-label-secondary,#b6bcc4)}',
       '.ah-group-head:hover{color:var(--dsw-alias-label-primary,#fff)}',
@@ -4642,7 +4645,10 @@ window.__ModuleLoader__.load({
           }
           table[sid] = snapshot;
         }
-        await writeModel({ sessionLocal: table });
+        // `{}` means "keep what is there"; removal is spelled `null`. Sending an empty table
+        // after a delete re-merged the stored snapshot and the switch sprang back on.
+        const patch = Object.prototype.hasOwnProperty.call(table, sid) ? table : Object.assign({}, table, { [sid]: null });
+        await writeModel({ sessionLocal: patch });
       };
       // While the switch is on the menu shows and writes this session's own value; while
       // it is off both go to the global reviewerModel, exactly as before.
@@ -4762,12 +4768,14 @@ window.__ModuleLoader__.load({
         // the page, and it is the *exception*, not the rule. Open on arrival when the session
         // already keeps its own copy, so a pinned session never hides its own state.
         sid === '' ? null : h('div', { className: 'ah-session-pin', key: 'session-pin' },[
-          h('button', {
+          // No hint once pinned: the switch below already says this session is independent, and
+          // an extra line inviting you to open what is already open is noise.
+          localPinned === true ? null : h('button', {
             type: 'button',
             className: 'ah-session-pin-toggle',
             key: 'hint',
             onClick: function () { setPinOpen(pinOpen !== true); },
-          }, (localPinned === true ? t('config.modelLocalPinned') : t('config.modelLocalHint'))),
+          }, t('config.modelLocalHint')),
           // Pinned sessions show their own state without being asked: a session that has drifted
           // from the globals must not look identical to one that follows them.
           localPinned !== true && pinOpen !== true ? null : h('div', { className: 'ah-session-pin-body', key: 'body' },
