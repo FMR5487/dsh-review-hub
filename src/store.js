@@ -153,6 +153,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	/** How long a hint card stays on screen, per kind; 0 = until the decision lands. */
 	hintMs: Object.freeze({ ai: 30000, memory: 8000, pending: 0 }),
 	/**
+	 * The one relaxation of L0's delete rule: a deletion naming exactly one file goes to the
+	 * reviewer instead of straight to a human. On by default — it is what makes "run a probe,
+	 * delete the probe" stop costing a click every time.
+	 *
+	 * Off restores the old behaviour for every delete without touching the rest of L0.
+	 */
+	deleteRelaxEnabled: true,
+	/**
 	 * Deltas on top of the built-in AI baseline (`DEFAULT_AI_TOOLS` in policy.js):
 	 * `aiTools` adds tools, `aiToolsDeny` removes them and wins. The memory-tier tools
 	 * (write/edit) are unaffected either way — they are the stronger rule.
@@ -307,7 +315,7 @@ export const SESSION_FIELDS = Object.freeze([
 	'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
 	'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
 	'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
-	'rulesEnabled',
+	'rulesEnabled', 'deleteRelaxEnabled',
 ]);
 
 export function clampSettings(patch, base = DEFAULT_SETTINGS) {
@@ -353,7 +361,7 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	const langOk = (value) => value === '' || (typeof value === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/.test(value));
 	if (langOk(patch.reviewerLocale)) next.reviewerLocale = patch.reviewerLocale;
 	if (langOk(patch.panelLocale)) next.panelLocale = patch.panelLocale;
-	for (const key of ['rulesEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
+	for (const key of ['rulesEnabled', 'deleteRelaxEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
 		if (typeof patch[key] === 'boolean') next[key] = patch[key];
 	}
 	for (const [key, bounds] of Object.entries(BOUNDS)) {

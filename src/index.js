@@ -612,7 +612,7 @@ async function answerer(request, next) {
 	const fileMode = settings?.fileFingerprint === true && filePath !== '';
 	const fp = fpInfo === undefined ? undefined : (fileMode === true ? fileFingerprintOf(toolName, filePath) : fpInfo.fp);
 	const agentKind = classifyAgent(request?.agent);
-	const { tier: baseTier, hardRisk, coarse, hardRiskExempt, deleteRelaxed } = classify(toolName, argsText, { toolsPolicy: toolsPolicyOf(settings), credentialExempt: settings?.credentialExemptPaths });
+	const { tier: baseTier, hardRisk, coarse, hardRiskExempt, deleteRelaxed } = classify(toolName, argsText, { toolsPolicy: toolsPolicyOf(settings), credentialExempt: settings?.credentialExemptPaths, deleteRelax: settings?.deleteRelaxEnabled !== false });
 	// Two deterministic blockers, two names: L0 hard risk and L1 coarse keys.
 	// Either one means "no AI, no memory, no file switch — a human decides".
 	// `coarse` (the D layer) only blocks the reviewer: it is a shape we cannot judge, not a
@@ -912,7 +912,11 @@ async function answerer(request, next) {
 		outcome,
 		decidedBy,
 		decisionMs: Date.now() - started,
-		riskLevel: hardRisk === undefined ? 'unknown' : 'high',
+		// A relaxed delete is not a hard risk, yet its row reports risk = high: the caller was told
+		// high when the request came in, and the panel prints that number. Reading `hardRisk` alone
+		// wrote 'unknown' into the ledger, so the same row said "high" on screen and "unknown" in
+		// the export (found 2026-12-02 by the live run_code probe).
+		riskLevel: hardRisk === undefined && softRisk === false ? 'unknown' : 'high',
 	};
 	// Written onto `pending` while the decision was being made, so the row can be judged
 	// before it finishes. `finished` is assembled separately and used to DROP them: the ledger
@@ -999,7 +1003,10 @@ async function answerer(request, next) {
 		if (row[key] !== undefined) finished[key] = row[key];
 	}
 	if (aiNote !== undefined) {
-		finished.riskLevel = aiNote.risk;
+		// A relaxed delete keeps reporting high whatever the reviewer said (or failed to say): the
+		// number the panel shows is a property of the call, not of the verdict, and a failed review
+		// falls back to 'unknown' — which downgraded a deletion to "unspecified" in the export.
+		if (softRisk !== true) finished.riskLevel = aiNote.risk;
 		finished.aiSource = aiNote.source;
 		// Which lane judged it: a pinned reviewer can differ from the session's own lane.
 		if (typeof aiNote.model === 'string' && aiNote.model !== '') finished.aiModel = aiNote.model;

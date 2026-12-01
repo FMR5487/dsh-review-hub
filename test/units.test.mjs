@@ -245,6 +245,27 @@ export const cases = [
 		},
 	},
 	{
+		name: 'policy: deleteRelax=false 时每一处删除都回到 L0（开关真的管用）',
+		fn() {
+			// The relaxation is the only part of L0 the human may switch off, so the switch has to
+			// be proven on both sides: the file case stops relaxing, and a recursively-deleting
+			// command was already L0 and stays there.
+			const sh = (command) => JSON.stringify({ command });
+			for (const command of ['rm -f p.mjs', 'Remove-Item p.mjs', 'node p.mjs; rm -f p.mjs']) {
+				assertEqual(hardRisk('ops_bash', sh(command), { deleteRelax: true })?.relaxed !== undefined, true, command + ' 默认放宽');
+				assertEqual(hardRisk('ops_bash', sh(command), { deleteRelax: false })?.relaxed, undefined, command + ' 关掉后不放宽');
+				const off = classify('ops_bash', sh(command), { deleteRelax: false });
+				assertEqual(off.tier, 'human', command + ' 关掉后直接转人工');
+			}
+			const js = JSON.stringify({ code: "fs.unlinkSync('p.mjs')" });
+			assertEqual(hardRisk('run_code', js, { deleteRelax: true })?.relaxed, 'single');
+			assertEqual(hardRisk('run_code', js, { deleteRelax: false })?.relaxed, undefined, 'run_code 侧同样受开关管');
+			// An absent option keeps the shipped default (on), which is what the server passes when
+			// the setting has never been written.
+			assertEqual(hardRisk('ops_bash', sh('rm -f p.mjs'), {})?.relaxed, 'single');
+		},
+	},
+	{
 		name: 'policy: 放宽的删除不写进记忆，也挡不住文件级自动放行',
 		fn() {
 			const out = classify('ops_bash', shell('rm -f probe.done'), { toolsPolicy: undefined });
@@ -426,6 +447,7 @@ export const cases = [
 				'客户端与服务端的快照字段表必须完全一致');
 			assertTrue(snapshot.has('rulesEnabled') && snapshot.has('threshold') && snapshot.has('aiEnabled'),
 				'快照必须覆盖三组各自的代表字段');
+			assertTrue(snapshot.has('deleteRelaxEnabled'), '删除放宽是按会话可覆盖的');
 		},
 	},
 	{
@@ -466,7 +488,7 @@ export const cases = [
 			// allowed to carry it. The two drifted once — `rulesEnabled` was stored by one and
 			// dropped by the other, so the switch flipped straight back with no error anywhere.
 			const booleans = [
-				'rulesEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard',
+				'rulesEnabled', 'deleteRelaxEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard',
 				'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions',
 				'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders',
 				'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief',

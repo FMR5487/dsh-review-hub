@@ -607,6 +607,10 @@ function otherClassMatches(skip, text, command, runsCommands) {
 export function hardRisk(toolName, argsText, options = {}) {
 	const text = typeof argsText === 'string' ? argsText : '';
 	if (text === '') return undefined;
+	// The relaxation is a setting, and it is the only part of this function that can be turned
+	// off: `options.deleteRelax === false` restores "every deletion is a hard risk". Read as
+	// `!== false` so an absent option keeps the default the panel ships with.
+	const relaxAllowed = options.deleteRelax !== false;
 	const exempt = exemptPathsOf(options.credentialExempt);
 	// Before the text patterns: a search pointed at a credential directory contains none of the
 	// file names those patterns look for, yet it reads them all.
@@ -624,7 +628,7 @@ export function hardRisk(toolName, argsText, options = {}) {
 			if (pattern.test(text) || (command !== text && pattern.test(command))) {
 				// A deletion that also trips another class is not this shape: `rm -f ~/.ssh/id_rsa`
 				// reads as one plain file and is exactly the file a human must see.
-				if (entry.rule === 'delete' && otherClassMatches(entry, text, command, runsCommands) === false) {
+				if (entry.rule === 'delete' && relaxAllowed === true && otherClassMatches(entry, text, command, runsCommands) === false) {
 					const how = deleteRelaxation(command !== '' ? command : text, toolName);
 					if (how !== undefined) return { rule: entry.rule, label: entry.label, relaxed: how };
 				}

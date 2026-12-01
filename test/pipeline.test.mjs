@@ -136,6 +136,25 @@ export const cases = [
 		},
 	},
 	{
+		name: '放宽的删除：台账 riskLevel 记 high，与面板上看到的一致',
+		async fn() {
+			// The live probe found this: the row said "high" on screen and "unknown" in the ledger,
+			// because finished.riskLevel read hardRisk alone — and a relaxed delete has none.
+			const { answer, store } = await boot('pipe-relaxed-risk');
+			// `echo … > p.mjs` is what makes a deletion "created in this line"; running a file that
+			// already existed is still the single-file case.
+			await answer(request('ops_bash', 'x1', 's1', { args: { command: "echo hi > p.mjs; node p.mjs; rm -f p.mjs" } }), humanNext());
+			const row = (await store.query({ session: 's1' })).entries[0];
+			assertEqual(row.deleteRelaxed, 'scratch');
+			assertEqual(row.riskLevel, 'high', '面板说高，台账也要说高');
+			assertEqual(row.riskRule, 'delete');
+			// A call with no hard risk at all keeps the old value.
+			await answer(request('write', 'w1', 's1', { args: { file_path: 'D:/a.txt' } }), humanNext());
+			const plain = (await store.query({ session: 's1' })).entries[0];
+			assertEqual(plain.riskLevel, 'unknown');
+		},
+	},
+	{
 		name: '会话隔离：别的会话同一操作仍然转人工',
 		async fn() {
 			const { answer, store } = await boot('pipe-session');

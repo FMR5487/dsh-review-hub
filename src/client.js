@@ -207,7 +207,7 @@ window.__ModuleLoader__.load({
       'row.risk': '风险',
       'row.exempt': '命中豁免',
       'row.exemptNote': '这条调用命中了凭据类硬风险，但路径在你的豁免表里，所以交给 AI 判；风险等级按 AI 的判断记',
-      'row.deleteNote': '这是一条删除，只因为删的是「一个具名文件、不带递归和通配」才交给 AI 判；记忆和文件级自动放行都不适用（放宽的删除永远学不成自动放行）',
+      'row.deleteNote': '这是一条删除，只因为删的是「一个具名文件、不带递归和通配」才没有直接转人工（能不能交给 AI 还取决于这个工具的档位）；记忆和文件级自动放行都不适用',
       'row.deleteScratch': '删除（本行自建）',
       'row.deleteSingle': '删除（单个文件）',
       'risk.high': '高',
@@ -310,6 +310,8 @@ window.__ModuleLoader__.load({
       'config.modelLocalPinned': '本会话使用独立设置（点这里查看）',
       'config.modelLocalNote': '开启后，下面的 AI 审批、自动放行、规则引擎三组设置只对这一条会话生效，其他会话不受影响。\n关闭时本会话回到全局设置；会话里的那份副本会被丢弃。',
       'setting.secAi': 'AI 审批',
+      'setting.deleteRelax': '删除放宽：单个具名文件',
+      'setting.deleteRelaxNote': '默认开启。只放宽这一种形状：删除一个具名文件——不带递归、不带通配、不是目录、不跳上级、一行只删一次；其余删除照旧直接转人工。\n放宽的是「谁来看这条」，不是「能不能自动放行」：风险仍是高，记忆和文件级自动放行都不适用，所以这类删除永远不会被学成免审；最后交给 AI 还是交给你，仍由这个工具的档位决定。\n关掉它 = 每一处删除都直接问你，包括自己刚建好又要删掉的探针脚本。',
       'setting.tokens': '一条审批约需 {min}~{max} Token（估算，随下面开关变化）',
       'setting.aiContext': '上下文增强审批',
       'setting.notifyAiAsk': '有问题待回答时通知',
@@ -591,7 +593,7 @@ window.__ModuleLoader__.load({
       'row.risk': 'risk',
       'row.exempt': 'exempt',
       'row.exemptNote': 'This call hit a credential hard-risk rule, but the path is on your exempt list, so the reviewer judged it; the risk level is the reviewer\'s own',
-      'row.deleteNote': 'This is a deletion, and it reached the reviewer only because it removes one named file with no recursive flag and no wildcard; memory and file auto-pass never apply (a relaxed delete can never be learned)',
+      'row.deleteNote': 'This is a deletion: it was not handed straight to you only because it removes one named file with no recursive flag and no wildcard. Whether the reviewer sees it still depends on the tool tier; memory and file auto-pass never apply',
       'row.deleteScratch': 'delete (created in this line)',
       'row.deleteSingle': 'delete (single file)',
       'risk.high': 'high',
@@ -694,6 +696,8 @@ window.__ModuleLoader__.load({
       'config.modelLocalPinned': 'This session keeps its own settings (click to view)',
       'config.modelLocalNote': 'While on, the three groups below — AI review, auto-pass and the rule engine — apply to this session only.\nTurning it off returns the session to the global settings and drops its own copy.',
       'setting.secAi': 'AI review',
+      'setting.deleteRelax': 'Delete relaxation: one named file',
+      'setting.deleteRelaxNote': 'On by default. Only this one shape is relaxed: removing one named file — no recursive flag, no wildcard, not a directory, no `..`, and one deletion per line; every other deletion still comes straight to you.\nIt changes who looks at this row, not whether it can auto-pass: the risk stays high, and memory and file auto-pass never apply, so such a delete can never be learned into a silent pass; whether it reaches the reviewer or you still follows the tool tier.\nTurn it off to be asked about every deletion, including the probe script you just created and are about to remove.',
       'setting.tokens': 'One review costs about {min}~{max} tokens (estimate; follows the switches below)',
       'setting.aiContext': 'Context-enhanced review',
       'setting.notifyAiAsk': 'Notify when a question is waiting',
@@ -4589,7 +4593,7 @@ window.__ModuleLoader__.load({
         'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
         'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
         'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
-        'rulesEnabled',
+        'rulesEnabled', 'deleteRelaxEnabled',
       ];
 
       const writeScoped = async function (patch) {
@@ -4867,7 +4871,10 @@ window.__ModuleLoader__.load({
           ])
           : null,
         ] : []),
-
+        // Last in this group on purpose: it narrows L0 (the only layer that can be narrowed), so
+        // it belongs at the end of "what the reviewer is allowed to see", not in the middle of
+        // the AI switches. It governs a deletion, not a review.
+        row('delete-relax', t('setting.deleteRelax'), t('setting.deleteRelaxNote'), config.deleteRelaxEnabled !== false, flip('deleteRelaxEnabled')),
         ]),
         group('memory', t('setting.secMemory'), [
         row('memory', t('setting.memory'), t('setting.memoryNote'), config.memoryEnabled === true, flip('memoryEnabled')),
