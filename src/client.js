@@ -4618,17 +4618,16 @@ window.__ModuleLoader__.load({
         return config[field] === true;
       };
 
-      /** Where such a switch writes: this session's table while pinned, the global setting otherwise. */
-      const flipSession = function (field, localField) {
-        return function () {
-          const next = sessionBool(field, localField) !== true;
-          if (localPinned === true && sid !== '') {
-            const table = isPlainObject(config[localField]) ? config[localField] : {};
-            void savePatch({ [localField]: Object.assign({}, table, { [sid]: next }) });
-            return;
-          }
-          void flip(field)();
-        };
+      /**
+       * A switch for a field the per-session snapshot carries.
+       *
+       * There used to be a second parameter naming one of the old per-field tables
+       * (`aiContextLocal` and friends). Those tables are not part of the snapshot, so a pinned
+       * session wrote them to the globals while reading its own copy — the switch moved in
+       * storage and stood still on screen. One path now: `flip` writes through `writeScoped`.
+       */
+      const flipSession = function (field) {
+        return function () { void flip(field)(); };
       };
 
       const localTable = isPlainObject(rawConfig.reviewerModelLocal) ? rawConfig.reviewerModelLocal : {};
@@ -4824,7 +4823,7 @@ window.__ModuleLoader__.load({
           modelField(t, modelDraft, commitModel)
         ),
         // Everything 1.3.x adds sits behind this one switch.
-        row('ai-context', t('setting.aiContext'), t('setting.aiContextNote'), sessionBool('aiContextEnabled', 'aiContextLocal'), flipSession('aiContextEnabled', 'aiContextLocal')),
+        row('ai-context', t('setting.aiContext'), t('setting.aiContextNote'), sessionBool('aiContextEnabled'), flipSession('aiContextEnabled')),
         // The hairline marks the two knobs as what the switch brought in, not as siblings.
         config.aiContextEnabled === true
           ? h('div', { className: 'ah-sub', key: 'ai-context-sub' }, [
@@ -4836,11 +4835,11 @@ window.__ModuleLoader__.load({
               : null,
           ])
           : null,
-        row('ai-tool-brief', t('setting.aiToolBrief'), t('setting.aiToolBriefNote'), sessionBool('aiToolBrief', 'aiToolBriefLocal'), flipSession('aiToolBrief', 'aiToolBriefLocal')),
+        row('ai-tool-brief', t('setting.aiToolBrief'), t('setting.aiToolBriefNote'), sessionBool('aiToolBrief'), flipSession('aiToolBrief')),
         // Its own switch, not a child of the context group: it costs no tokens and answers a
         // different question — "where am I" versus "what did we just discuss". A missing
         // working directory is a correctness problem, not a budget one.
-        row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled', 'aiEnvLocal'), flipSession('aiEnvEnabled', 'aiEnvLocal')),
+        row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled'), flipSession('aiEnvEnabled')),
         ] : []),
 
         ]),

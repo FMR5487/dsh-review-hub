@@ -276,6 +276,26 @@ export const cases = [
 		},
 	},
 	{
+		name: 'config: 固定会话下，快照里每个字段写进去都真的变了',
+		fn() {
+			// The whole point of the pin: a field the panel offers as per-session must survive the
+			// trip through the server's allowlist. Doing this for every field at once is the only
+			// way to catch "this one switch writes somewhere the panel never reads".
+			let settings = clampSettings({});
+			const id = 'session-x';
+			for (const field of SESSION_FIELDS) {
+				const before = settings[field];
+				const next = typeof before === 'boolean' ? before !== true : (typeof before === 'number' ? before + 1 : before);
+				// open the snapshot on the first pass, then write this one field
+				settings = clampSettings({ sessionLocal: { [id]: { [field]: next } } }, settings);
+				assertEqual(settings.sessionLocal[id]?.[field], next, field + ' 写入快照后没变（服务端把它丢了）');
+			}
+			// And the merged view the panel reads must show it.
+			const view = Object.assign({}, settings, settings.sessionLocal[id]);
+			for (const field of SESSION_FIELDS) assertTrue(view[field] !== undefined, field + ' 在合并视图里不见了');
+		},
+	},
+	{
 		name: 'config: 快照的字段表必须覆盖面板会走「会话级」写入的每个字段',
 		fn() {
 			// Two bugs in one shape (2026-12-02): a field written into the snapshot but NOT in the
