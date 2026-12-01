@@ -229,6 +229,15 @@ export const cases = [
 				} catch (error) {
 					assertTrue(false, '设置页打开时渲染抛错: ' + String(error && error.message));
 				}
+				// The delete-relax switch is the only setting that narrows L0, so its row must exist,
+				// be in the AI group (not the rules group), and carry a note in both languages.
+				assertTrue(zh['setting.deleteRelax'] !== undefined && en['setting.deleteRelax'] !== undefined, '删除放宽必须有中英文案');
+				assertTrue(zh['setting.deleteRelaxNote'] !== undefined && en['setting.deleteRelaxNote'] !== undefined);
+				const drawer = JSON.stringify(mod.__test.settingsPanel({ locale: 'dsh-review-hub' }));
+				assertTrue(drawer.includes('delete-relax'), '设置页必须能画出这个开关');
+				const rulesAt = drawer.indexOf('setting.secRules');
+				const relaxAt = drawer.indexOf('delete-relax');
+				assertTrue(relaxAt > 0 && (rulesAt < 0 || relaxAt < rulesAt), '删除放宽在规则引擎之前（属于 AI 审批组）');
 				assertEqual(zh['memory.clear'], '清空记忆');
 				assertEqual(zh['setting.clear'], '清空历史（仅当前会话）');
 				assertTrue(zh['setting.clearOn'] !== undefined);
