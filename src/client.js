@@ -1137,13 +1137,10 @@ window.__ModuleLoader__.load({
       const at = dividerAt(entries, seenAt);
       if (at <= 0) return rows;
       const out = rows.slice(0, at);
-      // The divider takes over the separation, so the row above it drops its own border. Done by
-      // tagging the node rather than with `:has(+)`, which older engines do not parse.
-      const last = out[out.length - 1];
-      if (last !== undefined && last !== null && last.props !== undefined) {
-        const cls = typeof last.props.className === 'string' ? last.props.className : '';
-        out[out.length - 1] = h('div', { ...last.props, className: cls + ' ah-row-before-divider' });
-      }
+      // No tagging of the row above: the divider now draws its own top rule and the row above
+      // keeps its bottom one, so the two coincide and read as a single line. Re-creating the node
+      // from `last.props` broke once rows became components — their props are `{entry, opts}`,
+      // and a div built from those was an empty box.
       out.push(h('div', { className: 'ah-divider', key: 'ah-divider' },
         h('span', { className: 'ah-divider-text' }, t('list.divider'))));
       return out.concat(rows.slice(at));
@@ -3302,7 +3299,7 @@ window.__ModuleLoader__.load({
       '.ah-float{position:fixed;top:76px;left:50%;transform:translateX(-50%);z-index:2147483000;box-sizing:border-box;width:min(calc(var(--dsh-chat-content-width,920px) + (var(--dsh-composer-side-clearance,16px) + 16px) * 2),calc(100vw - 36px));display:flex;flex-direction:row;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.32)}',
       // Body colour, not the AI green: on the floating card the advice is the text, and
       // `--dsw-alias-label-primary` is what flips with the theme (white ⇄ ink).
-      '.ah-divider{display:flex;align-items:center;gap:8px;padding:6px 12px;color:var(--dsw-alias-label-tertiary,#9aa0a6);font-size:11px}',
+'.ah-divider{display:flex;align-items:center;gap:10px;margin:0 12px;padding:10px 0;color:var(--dsw-alias-label-tertiary,#9aa0a6);font-size:11px;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18))}',
       // The divider *is* the separation: the row above it drops its own border, so the two lines
       // that used to sit a few pixels apart (row border + divider rules) become one mark that
       // says where the new approvals start (2026-11-28).
@@ -3561,8 +3558,12 @@ window.__ModuleLoader__.load({
       // No rule under the hint: the group heading below already separates it, and two lines
       // close together read as one element with a stray divider through it.
       '.ah-session-pin{margin:-8px 0 -8px;padding:0 2px}',
-      '.ah-session-pin-toggle{display:block;width:100%;border:0;background:none;padding:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:right}',
-      '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-primary,#fff);text-decoration:underline}',
+      '.ah-session-pin-toggle{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;border:0;background:none;padding:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:center}',
+    // The line fills the space to the left of the text, same device as the fold control: it
+    // reads as an aside rather than as another section heading.
+    '.ah-session-pin-rule{flex:1 1 auto;height:1px;background:var(--dsw-alias-label-tertiary,#9aa0a6);opacity:.42}',
+    '.ah-session-pin-text{flex:none}',
+      '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-secondary,#b6bcc4)}',
       '.ah-session-pin-body{margin:2px 0 0;padding:4px 0 6px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group:first-child{border-top:0}',
@@ -4791,7 +4792,11 @@ window.__ModuleLoader__.load({
             className: 'ah-session-pin-toggle',
             key: 'hint',
             onClick: function () { setPinOpen(pinOpen !== true); },
-          }, t('config.modelLocalHint')),
+          }, [
+            h('span', { className: 'ah-session-pin-rule', key: 'left', 'aria-hidden': 'true' }),
+            h('span', { className: 'ah-session-pin-text', key: 'text' }, t('config.modelLocalHint')),
+            h('span', { className: 'ah-session-pin-rule', key: 'right', 'aria-hidden': 'true' }),
+          ]),
           // Pinned sessions show their own state without being asked: a session that has drifted
           // from the globals must not look identical to one that follows them.
           localPinned !== true && pinOpen !== true ? null : h('div', { className: 'ah-session-pin-body', key: 'body' },
