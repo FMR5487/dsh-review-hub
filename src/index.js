@@ -938,8 +938,13 @@ async function answerer(request, next) {
 	finished.threshold = Math.max(1, Number(settings?.threshold) || 3);
 	// The operation as the host wrote it, without the escalation prefix or the sentence it
 	// appends to every escalated call: the panel is for this call, not for the tool class.
-	if (escalation.operation !== '') finished.reason = escalation.operation.slice(0, 240);
-	else if (typeof request?.reason === 'string') finished.reason = request.reason.slice(0, 240);
+	// A rule-decided row keeps the rule's own wording: that is the answer to "why was this
+	// allowed", and overwriting it with the caller's sentence left the row explaining the call
+	// instead of the decision. The caller's text is still in `argsSummary` and `argsText`.
+	if (finished.ruleRef === undefined) {
+		if (escalation.operation !== '') finished.reason = escalation.operation.slice(0, 240);
+		else if (typeof request?.reason === 'string') finished.reason = request.reason.slice(0, 240);
+	}
 	if (escalation.mode !== '') finished.reqMode = escalation.mode;
 	// Kept in the ledger: "this row reached the AI only because the path was exempt".
 	if (hardRiskExempt !== undefined) finished.hardRiskExempt = hardRiskExempt.rule;

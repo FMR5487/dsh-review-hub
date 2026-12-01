@@ -53,6 +53,12 @@ L0 硬风险 → 规则 deny/ask → L1 粗筛 → 记忆 → 文件级 → 规�
   这不是靠签名，是靠路径规则对整段参数文本生效——实测四种写法全部命中。
 - 因此「Agent 替你写规则」是可用的：它写，你看，你批。
 
+### 修：规则放行的行，`reason` 被调用方的描述盖掉了
+
+- `ruleRef` 补上之后才看得出来：行是「规则放行」，`reason` 写的却是 `plugin_manager {"action":…}`，
+  也就是**调用参数**，不是规则的理由。
+- 原因在 `finished` 组装时无条件覆盖 `reason`。现在规则行保留规则自己的措辞——
+  那才是「为什么放行」的答案；调用方的描述仍然在 `argsSummary` / `argsText` 里。
 ### 修：规则放行的行记下了 `decidedBy: rule`，却忘了 `ruleRef`
 
 - `ruleRef` 和 `reason` 写在 `pending` 那一行上，而落账的 `finished` 是**另外组装**的，
