@@ -4633,8 +4633,9 @@ window.__ModuleLoader__.load({
       const localTable = isPlainObject(rawConfig.reviewerModelLocal) ? rawConfig.reviewerModelLocal : {};
       const localValue = localPinned === true ? String(config.reviewerModel ?? '') : '';
       // Same idea for the AI switch: a per-session entry wins over the global one.
-      const aiLocalTable = config.aiEnabledLocal !== null && typeof config.aiEnabledLocal === 'object' ? config.aiEnabledLocal : {};
-      const aiLocalOn = Object.prototype.hasOwnProperty.call(aiLocalTable, sid) ? aiLocalTable[sid] === true : config.aiEnabled === true;
+      // One reader for every per-session value: the merged view. `aiEnabledLocal` was the first of
+      // these tables to exist and is now just another thing that could disagree with the snapshot.
+      const aiLocalOn = config.aiEnabled === true;
       const globalValue = typeof config.reviewerModel === 'string' ? config.reviewerModel : '';
       const writeModel = async function (patch) {
         await savePatch(patch);
@@ -4802,17 +4803,11 @@ window.__ModuleLoader__.load({
           ),
           h('button', {
             type: 'button',
-            className: 'ah-switch' + (aiLocalOn === true ? ' ah-switch-on' : ''),
+            className: 'ah-switch' + (config.aiEnabled === true ? ' ah-switch-on' : ''),
             role: 'switch',
-            'aria-checked': aiLocalOn === true ? 'true' : 'false',
+            'aria-checked': config.aiEnabled === true ? 'true' : 'false',
             title: t('setting.ai'),
-            onClick: async function () {
-            if (localPinned === true && sid !== '') {
-              await saveConfig(Object.assign({}, config, { aiEnabledLocal: Object.assign({}, aiLocalTable, { [sid]: aiLocalOn !== true }) }));
-              return;
-            }
-            await flip('aiEnabled')();
-          },
+            onClick: function () { void flip('aiEnabled')(); },
           }, h('span', { className: 'ah-switch-knob' }))
         ),
         // Everything below the master switch is meaningless while it is off, so it is not drawn.

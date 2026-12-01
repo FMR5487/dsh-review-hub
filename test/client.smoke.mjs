@@ -185,6 +185,15 @@ export const cases = [
 					// unbounded loop that takes the page down (2026-12-01). Rendering the approval page
 					// must not throw, and the source must not wire a ref to a state setter.
 					const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+					// Every per-session write must go through `flip`/`writeScoped`. A hand-rolled onClick
+					// that builds its own patch is how "启用 AI 审批" kept writing a retired table while
+					// every other switch had been migrated (2026-12-02, fourth round of this bug).
+					const retired = ['aiEnabledLocal', 'aiContextLocal', 'aiEnvLocal', 'aiToolBriefLocal'];
+					const staleWrites = retired.filter(function (table) {
+						// A write, not a mention: `saveConfig({ ... [table]: ... })` or `config[table] = `.
+						return new RegExp('saveConfig\\([^)]*' + table + '|' + table + '\\s*:\\s*Object').test(src);
+					});
+					assertEqual(staleWrites.length, 0, '这些旧表还在被写入: ' + staleWrites.join(', '));
 					const refBodies = Array.from(src.matchAll(/ref:\s*function\s*\(node\)\s*\{([^}]*)\}/g), function (m) { return m[1]; });
 					for (const body of refBodies) {
 						assertTrue(/set[A-Z]\w*\(/.test(body) === false, 'ref 回调里不能直接 setState（会无限重渲染）: ' + body.trim());
