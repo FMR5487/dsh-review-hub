@@ -189,6 +189,12 @@ export const cases = [
 					for (const body of refBodies) {
 						assertTrue(/set[A-Z]\w*\(/.test(body) === false, 'ref 回调里不能直接 setState（会无限重渲染）: ' + body.trim());
 					}
+					// The approval page is where the crash was, and it is the one surface a measurement
+					// hook can break: rendering it with a few real rows must not throw.
+					const pageSeat = seats.find(function (seat) { return seat.component !== undefined && seat.config?.name === 'conversation.view'; });
+					assertTrue(pageSeat !== undefined, '审批页必须有座位');
+					const pageTree = pageSeat.component({ locale: 'dsh-review-hub', sessionId: 'session-test' });
+					assertTrue(pageTree !== null && pageTree !== undefined, '审批页必须能渲染');
 					const panel = mod.__test.settingsPanel({ locale: 'dsh-review-hub' });
 					assertTrue(panel !== null && panel !== undefined, '设置面板必须能渲染');
 					// The per-session pin is a quiet line that expands, not a full-width switch: a switch at

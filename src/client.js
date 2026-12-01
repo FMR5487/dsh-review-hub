@@ -1908,6 +1908,35 @@ window.__ModuleLoader__.load({
     /** Characters one rendered row holds. MEASURED — see `visualRowsOf`. */
     const ARGS_COLS = 64;
 
+    /**
+     * One row's rendered height in CSS px, observed rather than assumed.
+     *
+     * `ResizeObserver` fires after layout and again on every size change, which is the one
+     * mechanism that can answer "how many rows is this actually" without guessing. The earlier
+     * attempt measured inside a `ref` and wrote the answer back with setState — the ref re-ran
+     * on that render and the page went into an unbounded loop. Observing is passive: it reports,
+     * it does not re-render.
+     */
+    function useMeasuredRows(text, onMeasured) {
+      const box = React.useRef(null);
+      React.useEffect(function () {
+        const node = box.current;
+        if (node === null || node === undefined) return undefined;
+        if (typeof ResizeObserver !== 'function') return undefined;
+        const read = function () {
+          const height = Number(node.scrollHeight) || 0;
+          const lineHeight = parseFloat(window.getComputedStyle(node).lineHeight);
+          if (height <= 0 || Number.isFinite(lineHeight) === false || lineHeight <= 0) return;
+          onMeasured(Math.max(1, Math.round(height / lineHeight)));
+        };
+        read();
+        const observer = new ResizeObserver(read);
+        observer.observe(node);
+        return function () { observer.disconnect(); };
+      }, [text]);
+      return box;
+    }
+
     function needsFold(text) {
       const value = String(text || '');
       if (value === '') return false;
@@ -3529,12 +3558,17 @@ window.__ModuleLoader__.load({
       '.ah-settings-stack{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0}',
       // One group = a heading you can click, and a body indented behind a hairline. The line is
       // what makes "these rows belong together" visible without adding another border.
-      '.ah-session-pin{margin:-2px 0 0;padding:0 2px}',
+      // No rule under the hint: the group heading below already separates it, and two lines
+      // close together read as one element with a stray divider through it.
+      '.ah-session-pin{margin:-2px 0 4px;padding:0 2px}',
       '.ah-session-pin-toggle{border:0;background:none;padding:3px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:left}',
       '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-primary,#fff);text-decoration:underline}',
       '.ah-session-pin-body{margin:2px 0 0;padding:6px 0 2px}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group:first-child{border-top:0}',
+      // The hint line is not a group, so the group after it was drawing a rule directly under a
+      // single line of small text. The heading's own spacing is enough.
+      '.ah-session-pin + .ah-group{border-top:0}',
       '.ah-group + .ah-group{border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group-head{display:flex;align-items:center;gap:8px;width:100%;padding:6px 2px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:none;cursor:pointer;font-size:11.5px;font-weight:600;letter-spacing:.02em;text-align:left;color:var(--dsw-alias-label-secondary,#b6bcc4)}',
       '.ah-group-head:hover{color:var(--dsw-alias-label-primary,#fff)}',
@@ -4734,6 +4768,8 @@ window.__ModuleLoader__.load({
             key: 'hint',
             onClick: function () { setPinOpen(pinOpen !== true); },
           }, (localPinned === true ? t('config.modelLocalPinned') : t('config.modelLocalHint'))),
+          // Pinned sessions show their own state without being asked: a session that has drifted
+          // from the globals must not look identical to one that follows them.
           localPinned !== true && pinOpen !== true ? null : h('div', { className: 'ah-session-pin-body', key: 'body' },
             row('model-local', t('config.modelLocal'), t('config.modelLocalNote'), localPinned, toggleLocal)),
         ]),
@@ -4889,6 +4925,24 @@ window.__ModuleLoader__.load({
      * component state and can be rendered (and tested) on its own — the reason it lives
      * outside ApprovalPage instead of being an 85-line body inside its .map().
      */
+    /**
+     * One approval row, wrapped so it can measure itself.
+     *
+     * `approvalRowNode` stays a pure function (the smoke tests call it directly); this component
+     * adds only the observer and a per-row measured flag. The flag is component state, so a
+     * measurement cannot re-render any other row.
+     */
+    function ApprovalRow(props) {
+      const entry = props.entry;
+      const opts = props.opts;
+      const measured = React.useState(0);
+      const rows = measured[0];
+      const setRows = measured[1];
+      const argsText = timelineTextOf(opts.t, entry);
+      const box = useMeasuredRows(argsText, setRows);
+      return approvalRowNode(entry, Object.assign({}, opts, { argsBox: box, measuredRows: rows }));
+    }
+
     function approvalRowNode(entry, opts) {
         const chip = chipOf(entry, opts.t);
         const memory = memoryText(entry, opts.t);
@@ -4898,7 +4952,10 @@ window.__ModuleLoader__.load({
         const reviewFailure = reviewFailureOf(entry, opts.t);
         const reasonOpen = opts.isReasonOpen(entry.id);
         const argsText = timelineTextOf(opts.t, entry);
-        const argFold = needsFold(argsText);
+        // The observer's number wins once it arrives; the estimate covers the first frame.
+        const measured = Number(opts.measuredRows) || 0;
+        const limit = foldLines();
+        const argFold = measured > 0 ? (limit > 0 && measured > limit) : needsFold(argsText);
         const argOpen = typeof opts.isArgsOpen === 'function' ? opts.isArgsOpen(entry.id) : false;
         const mark = entry.outcome === 'rejected' ? '×' : (entry.outcome === 'allowed-once' ? '✓' : '·');
         return h('div', {
@@ -4945,6 +5002,8 @@ window.__ModuleLoader__.load({
                 h('span', {
                   className: 'ah-args' + (argOpen === false && argFold === true ? ' ah-args-fold' : ''),
                   key: 'args',
+                  // Attached by the observer hook, which reads and reports — never writes here.
+                  ref: opts.argsBox,
                 }, argsText === '' ? '—' : argsText),
                 deltaChip(rowDelta(entry), 'delta')
               ),
@@ -5312,7 +5371,7 @@ window.__ModuleLoader__.load({
         copyRow: copyRow,
         toggleReason: toggleReason,
       };
-      const rows = visible.map(function (entry) { return approvalRowNode(entry, rowOpts); });
+      const rows = visible.map(function (entry) { return h(ApprovalRow, { key: entry.id, entry: entry, opts: rowOpts }); });
 
 
 
