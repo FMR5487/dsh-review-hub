@@ -897,6 +897,12 @@ async function answerer(request, next) {
 		decisionMs: Date.now() - started,
 		riskLevel: hardRisk === undefined ? 'unknown' : 'high',
 	};
+	// Written onto `pending` while the decision was being made, so the row can be judged
+	// before it finishes. `finished` is assembled separately and used to DROP them: the ledger
+	// showed `decidedBy: rule` with an empty `ruleRef`, so the audit trail could not name the
+	// rule that allowed the call.
+	if (row.ruleRef !== undefined) finished.ruleRef = row.ruleRef;
+	if (row.reason !== undefined) finished.reason = row.reason;
 	if (callId !== undefined) finished.callId = callId;
 	// The lane this decision was resolved against (memory/human rows included): the
 	// panel decides what to show, the row just records the fact.
