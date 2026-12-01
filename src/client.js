@@ -3560,8 +3560,8 @@ window.__ModuleLoader__.load({
       // what makes "these rows belong together" visible without adding another border.
       // No rule under the hint: the group heading below already separates it, and two lines
       // close together read as one element with a stray divider through it.
-      '.ah-session-pin{margin:-4px 0 0;padding:0 2px}',
-      '.ah-session-pin-toggle{border:0;background:none;padding:3px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:left}',
+      '.ah-session-pin{margin:-6px 0 -2px;padding:0 2px}',
+      '.ah-session-pin-toggle{border:0;background:none;padding:1px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:left}',
       '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-primary,#fff);text-decoration:underline}',
       '.ah-session-pin-body{margin:2px 0 0;padding:4px 0 6px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
@@ -4557,10 +4557,30 @@ window.__ModuleLoader__.load({
        * Write a patch where it belongs: into this session's snapshot while pinned, into the
        * global settings otherwise. The server clamps a snapshot entry exactly like a global one.
        */
+      /** Everything the three groups above own: what a snapshot copies. */
+      const SNAPSHOT_FIELDS = [
+        'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
+        'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
+        'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
+        'rulesEnabled',
+      ];
+
       const writeScoped = async function (patch) {
-        if (localPinned !== true || typeof sid !== 'string' || sid === '') { await saveConfig(patch); return; }
+        const keys = Object.keys(patch);
+        const local = {};
+        const global = {};
+        for (const key of keys) {
+          // Fields outside the snapshot's list are not per-session settings at all. Writing them
+          // into the snapshot meant the server's allowlist dropped them and NOTHING was saved —
+          // which is why every other switch on the page stopped responding while pinned.
+          if (SNAPSHOT_FIELDS.includes(key)) local[key] = patch[key];
+          else global[key] = patch[key];
+        }
+        if (Object.keys(global).length > 0) await saveConfig(global);
+        if (Object.keys(local).length === 0) return;
+        if (localPinned !== true || typeof sid !== 'string' || sid === '') { await saveConfig(local); return; }
         const table = Object.assign({}, sessionTable);
-        table[sid] = Object.assign({}, sessionTable[sid], patch);
+        table[sid] = Object.assign({}, sessionTable[sid], local);
         await saveConfig({ sessionLocal: table });
       };
       const flip = function (field) {
@@ -4592,9 +4612,9 @@ window.__ModuleLoader__.load({
        * The two switches the per-session pin covers. Pinned: this session's own value when it
        * has one — presence is the decision, so `false` must not fall back to the global.
        */
-      const sessionBool = function (field, localField) {
-        const table = isPlainObject(config[localField]) ? config[localField] : {};
-        if (localPinned === true && sid !== '' && Object.prototype.hasOwnProperty.call(table, sid)) return table[sid] === true;
+      const sessionBool = function (field) {
+        // `config` is already this session's view (snapshot over globals), so the old per-field
+        // tables are gone: reading them here returned `{}` for every pinned session.
         return config[field] === true;
       };
 
@@ -4622,13 +4642,6 @@ window.__ModuleLoader__.load({
         // The server computes "what the next approval will use" from the saved config.
         void loadModels(true);
       };
-      /** Everything the three groups above own: what a snapshot copies. */
-      const SNAPSHOT_FIELDS = [
-        'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
-        'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens',
-        'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
-        'rulesEnabled',
-      ];
       const toggleLocal = async function () {
         if (typeof sid !== 'string' || sid === '') return;
         const table = Object.assign({}, sessionTable);

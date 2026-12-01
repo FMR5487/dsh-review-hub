@@ -8,7 +8,7 @@ import { toCsv, toJson } from '../src/export.js';
 import { evidenceFor, eventsOf, callIdMatches } from '../src/evidence.js';
 import { routeOf, settingsForSession } from '../src/index.js';
 import { ignoredFields } from '../src/routes.js';
-import { clampSettings } from '../src/store.js';
+import { clampSettings, SESSION_FIELDS } from '../src/store.js';
 
 const shell = (command) => JSON.stringify({ command });
 
@@ -273,6 +273,32 @@ export const cases = [
 			assertEqual(out.sessionLocal.s1.rulesEnabled, true);
 			assertTrue(out.sessionLocal.s1.threshold <= 5, '越界数值要被夹回: ' + out.sessionLocal.s1.threshold);
 			assertEqual(clampSettings({ sessionLocal: { s1: null } }).sessionLocal.s1, undefined, 'null 表示删除');
+		},
+	},
+	{
+		name: 'config: 快照的字段表必须覆盖面板会走「会话级」写入的每个字段',
+		fn() {
+			// Two bugs in one shape (2026-12-02): a field written into the snapshot but NOT in the
+			// server's allowlist is dropped on save — nothing is stored and nothing complains. Every
+			// switch on the page stopped responding while a session was pinned, for this reason.
+			const snapshot = new Set(SESSION_FIELDS);
+			const globalOnly = ['hintMs', 'argsFoldLines', 'autoExpandDescription', 'hideKnobs',
+				'translateActions', 'composerHint', 'pendingCard', 'aiAdviceCard', 'dangerCard',
+				'toastEnabled', 'aiNotifyHandover', 'notifyAiAsk'];
+			// The reverse check matters more: anything NOT in the snapshot must be treated as global
+			// by the client. This asserts the two lists do not overlap, which is what keeps the
+			// split in `writeScoped` honest.
+			const both = globalOnly.filter(function (field) { return snapshot.has(field); });
+			assertEqual(both.length, 0, '这些字段不能同时在两张表里: ' + both.join(', '));
+			// The client keeps its own copy of this list (it has no access to server constants at
+			// render time). A drift between them is silent: one side writes a field the other drops.
+			const clientSrc = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+			const clientList = (clientSrc.match(/const SNAPSHOT_FIELDS = \[([\s\S]*?)\];/) ?? [])[1] ?? '';
+			const clientFields = (clientList.match(/'([^']+)'/g) ?? []).map(function (x) { return x.slice(1, -1); });
+			assertEqual(clientFields.slice().sort().join(','), SESSION_FIELDS.slice().sort().join(','),
+				'客户端与服务端的快照字段表必须完全一致');
+			assertTrue(snapshot.has('rulesEnabled') && snapshot.has('threshold') && snapshot.has('aiEnabled'),
+				'快照必须覆盖三组各自的代表字段');
 		},
 	},
 	{
