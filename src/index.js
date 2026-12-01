@@ -560,6 +560,15 @@ async function rememberRule(rule, ruleSet) {
 	return ref;
 }
 
+/** The human-readable reason for a rule, for the ledger. */
+function ruleReasonOf(rule) {
+	const note = rule !== null && rule !== undefined && typeof rule.note === 'object' && rule.note !== null ? rule.note : undefined;
+	if (note !== undefined && typeof note.zh === 'string' && note.zh !== '') return note.zh;
+	const text = typeof rule?.reason === 'string' ? rule.reason : '';
+	// A user-written reason is already a sentence; a builtin key without a note is not.
+	return text.startsWith('builtin.') ? text.slice(8) : text;
+}
+
 /** Cached: rebuilding the evidence set walks every row, and rules are consulted per approval. */
 function ruleEvidenceCache() {
 	const now = Date.now();
@@ -685,13 +694,16 @@ async function answerer(request, next) {
 			outcome = 'rejected';
 			decidedBy = 'rule';
 			row.ruleRef = await rememberRule(ruleHit, ruleSet);
-			row.reason = ruleHit.reason;
-			counters.asked += 0;
+			row.reason = ruleReasonOf(ruleHit);
+			row.ruleAction = 'deny';
 		} else if (ruleHit !== undefined && ruleHit.action === 'ask') {
 			// Still a question for a human, but the file said to ask: record why.
 			row.aiSkip = 'rule:ask';
-			row.reason = ruleHit.reason;
+			row.reason = ruleReasonOf(ruleHit);
 			row.ruleRef = await rememberRule(ruleHit, ruleSet);
+			// Which action this rule carried. The panel renders "规则问人" only for `ask`: a `deny`
+			// is a refusal in its own right and must not read as "a person said no".
+			row.ruleAction = 'ask';
 		}
 		if (ruleHit !== undefined && ruleHit.action === 'deny') {
 			// (handled above; the chain below must not run)
@@ -715,7 +727,7 @@ async function answerer(request, next) {
 			outcome = 'allowed-once';
 			decidedBy = 'rule';
 			row.ruleRef = await rememberRule(allowHit, ruleSet);
-			row.reason = allowHit.reason;
+			row.reason = ruleReasonOf(allowHit);
 		} else {
 			// Invariant: an AI verdict can never overwrite a human one. Two shapes serve it:
 			// either the reviewer answers first and we ask the human only on `ask`, or the
@@ -902,6 +914,7 @@ async function answerer(request, next) {
 	// showed `decidedBy: rule` with an empty `ruleRef`, so the audit trail could not name the
 	// rule that allowed the call.
 	if (row.ruleRef !== undefined) finished.ruleRef = row.ruleRef;
+	if (row.ruleAction !== undefined) finished.ruleAction = row.ruleAction;
 	if (row.reason !== undefined) finished.reason = row.reason;
 	if (callId !== undefined) finished.callId = callId;
 	// The lane this decision was resolved against (memory/human rows included): the

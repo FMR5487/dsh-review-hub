@@ -189,7 +189,7 @@ window.__ModuleLoader__.load({
       'setting.workspaceUnknown': '还定位不到这个会话的工作区。工作区随审批记录一起保存，而这个版本之前的记录没有这项——在本工作区触发一次审批后就会出现。',
       'chip.rule': '规则放行',
       'chip.ruleDeny': '规则拒绝',
-      'chip.ruleAsk': '规则要求询问',
+      'chip.ruleAsked': '规则问人',
       'row.ruleLabel': '命中规则',
       'row.ruleMissing': '（规则原文未记录，可能是旧版本的行）',
       'setting.secCard': 'UI与提示卡',
@@ -572,7 +572,7 @@ window.__ModuleLoader__.load({
       'setting.workspaceUnknown': 'The workspace of this session is not known yet. It is recorded alongside approvals, and rows from before this version do not carry it — one approval in this workspace is enough.',
       'chip.rule': 'rule allowed',
       'chip.ruleDeny': 'rule denied',
-      'chip.ruleAsk': 'rule asks',
+      'chip.ruleAsked': 'rule asked',
       'row.ruleLabel': 'matched rule',
       'row.ruleMissing': '(rule text not recorded — probably an older row)',
       'setting.secCard': 'UI and hint cards',
@@ -1108,7 +1108,11 @@ window.__ModuleLoader__.load({
     function shouldHint(row, floor, already) {
       if (row === null || typeof row !== 'object') return false;
       if (already !== undefined && already.has(String(row.id))) return false;
-      if (row.decidedBy !== 'ai' && row.decidedBy !== 'memory') return false;
+      // 'rule' belongs here for the same reason 'ai' does: it is an automatic decision the human
+      // did not make and would otherwise never learn about. A rule that ASKED is excluded — the
+      // human answered it in person, so there is nothing to tell them.
+      if (row.decidedBy !== 'ai' && row.decidedBy !== 'memory' && row.decidedBy !== 'rule') return false;
+      if (row.ruleAction === 'ask') return false;
       return (Number(row.ts) || 0) > (Number(floor) || 0);
     }
 
@@ -1137,10 +1141,15 @@ window.__ModuleLoader__.load({
       const at = dividerAt(entries, seenAt);
       if (at <= 0) return rows;
       const out = rows.slice(0, at);
-      // No tagging of the row above: the divider now draws its own top rule and the row above
-      // keeps its bottom one, so the two coincide and read as a single line. Re-creating the node
-      // from `last.props` broke once rows became components — their props are `{entry, opts}`,
-      // and a div built from those was an empty box.
+      // The divider replaces the border of the row above rather than doubling it. Done by cloning
+      // the element with a different className — never by rebuilding it from props: a row is now
+      // an `ApprovalRow` whose props are `{entry, opts}`, so `h('div', last.props)` produced an
+      // empty box (2026-12-02). React's cloneElement keeps the type and the children intact.
+      const last = out[out.length - 1];
+      if (last !== undefined && last !== null && typeof last.type !== 'undefined') {
+        const cls = typeof last.props?.className === 'string' ? last.props.className : '';
+        out[out.length - 1] = h(last.type, Object.assign({}, last.props, { className: cls + ' ah-row-before-divider' }));
+      }
       out.push(h('div', { className: 'ah-divider', key: 'ah-divider' },
         h('span', { className: 'ah-divider-text' }, t('list.divider'))));
       return out.concat(rows.slice(at));
@@ -1362,11 +1371,17 @@ window.__ModuleLoader__.load({
       const cancelled = entry && entry.outcome === 'cancelled';
       const pre = aiEscalated(entry) === true && cancelled === false ? t('chip.aiRejected') : undefined;
       if (cancelled) return { text: t('chip.cancelled'), tone: 'muted' };
-      // A rule row is neither a review nor a human decision: it is a written-down promise.
-      // Its own tone (cyan) says so, and the row still carries which rule it was.
+      // A rule that asked for a human did not decide anything: the human did. The row says so in
+      // two parts — "规则问人" as the reason it reached a person, then what that person chose —
+      // and it wears the human tone, not the rule one. A refusal is red whichever layer caused it.
+      if (by === 'rule' && entry?.ruleAction === 'ask') {
+        const label = denied === true ? t('chip.humanDeny') : t('chip.human');
+        return { text: label, tone: denied ? 'danger' : 'warn', pre: t('chip.ruleAsked') };
+      }
+      // A rule row that decided on its own is a written-down promise: its own dim cyan says so.
       if (by === 'rule') {
-        const text = denied === true ? t('chip.ruleDeny') : (aiEscalated(entry) === true ? t('chip.ruleAsk') : t('chip.rule'));
-        return { text: text, tone: 'rule' };
+        const text = denied === true ? t('chip.ruleDeny') : t('chip.rule');
+        return { text: text, tone: denied ? 'danger' : 'rule' };
       }
       if (by === 'memory') return { text: t('chip.memory'), tone: 'learn' };
       if (by === 'ai') return { text: denied ? t('chip.aiDeny') : t('chip.ai'), tone: denied ? 'danger' : 'ok' };
@@ -3499,7 +3514,11 @@ window.__ModuleLoader__.load({
       '.ah-tone-muted{color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
       // Cyan (#00ffff) and nothing near it: the AI green and the memory blue both sit next
       // to cyan on the wheel, so this tone is used for rule rows only.
-      '.ah-tone-rule{color:#00ffff;background:rgba(0,255,255,.12);border-color:transparent}',
+      '.ah-tone-rule{color:#3fbfbf;background:rgba(0,255,255,.10);border-color:transparent}',
+      // The rail tick reads `ah-ink-<tone>`; without this class a rule row drew an ink-less mark.
+      '.ah-ink-rule{color:#3fbfbf}',
+      '.ah-tone-deny{color:#e5534b;background:rgba(229,83,75,.14);border-color:transparent}',
+      '.ah-ink-deny{color:#e5534b}',
       '.ah-card-chip-rule{background:rgba(0,255,255,.14);color:#00ffff}',
       '.ah-time-stamp{flex:0 0 auto;align-self:flex-start;margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
       // The lane and its date are one unit: the group takes the free space, not the date.

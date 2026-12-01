@@ -526,7 +526,8 @@ export const cases = [
 			assertEqual(withDiv.length, 4, '插了一条分割线');
 			// ts=[3,2,1], mark=2: the first row at or below the mark is index 1, so `out` is [row a]
 			// and the divider lands after it — the tagged one is index 0.
-			assertEqual(withDiv[0].props.key, 'a', '上面那行原样保留（不重建、不打标）');
+			assertTrue(String(withDiv[0].props.className).includes('ah-row-before-divider'), '分割线上面那行要打标（底边被替代）');
+		assertEqual(withDiv[0].type, 'div', '打标要保留节点类型，不能变成空盒子');
 			assertEqual(withDiv[2].props.key, 'b', '下面那行紧随分割线');
 			assertEqual(bag.withDivider(rowsIn, [{ ts: 3 }, { ts: 2 }], 0, rowOpts.t).length, 3, '没有标记就不插');
 			// 记忆页分桶：文件是共同主体；没有文件就按指纹各算各的（否则两条无关命令会被加在一起）
