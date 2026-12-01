@@ -14,7 +14,7 @@
 **层序固定，先命中者独占**（`src/index.js` 的 answerer 主体，约 279–350 行）：
 
 ```
-L0 硬风险（classify/hardRisk）→ L1 粗筛（coarseKeyOf/isUnjudgedTool）→ 记忆（decideMemory）→ 文件级（fileArmed + fileCount）→ AI（C 准入 + maybeReview）→ 人工（await next()）
+L0 硬风险（classify/hardRisk）→ 规则 deny/ask（rulesForSession + matchRule）→ L1 粗筛（coarseKeyOf/isUnjudgedTool）→ 记忆（decideMemory）→ 文件级（fileArmed + fileCount）→ 规则 allow（matchRule）→ AI（C 准入 + maybeReview）→ 人工（await next()）
 ```
 
 顺序是语义，不是实现细节：**确定性在概率之前**。记忆命中时 `maybeReview` 根本不会被调用，所以「`decidedBy === 'memory'` 且带 `aiSource`」是**不可达组合**——任何基于"AI 打回后再被记忆放行"的推理都是错的。
@@ -22,6 +22,7 @@ L0 硬风险（classify/hardRisk）→ L1 粗筛（coarseKeyOf/isUnjudgedTool）
 | `decidedBy` | 触发条件 | 代码位置 |
 |---|---|---|
 | `memory` | 记忆计数 ≥ `settings.threshold`，或文件级命中 | `src/index.js` → `decideMemory` / `fileArmed` 分支 |
+| `rule` | `rules.yml` 里一条 `deny` 或 `allow` 命中（`ask` 会转人工，`decidedBy` 记 `human`，但行上带 `ruleAction='ask'`） | `src/index.js` → `ruleHit` / `allowHit` 分支 |
 | `ai` | reviewer 返回 `allow` | `src/index.js` → `maybeReview` |
 | `human` | 我们 `await next()`，耗时 ≥ 300ms 且有结果 | `answerer` 的 `else` 分支 |
 | `external` | `next()` 在 <300ms 内返回（人不可能这么快） | 同上，`HUMAN_MIN_MS = 300` |
@@ -121,7 +122,8 @@ snapshots/<sid>/index.json  { callId: { path, before, afterHint?, bytes, ts, too
 
 ```
 id, ts, sessionId, toolName, callId?, outcome(allowed-once|rejected|cancelled|unavailable),
-decidedBy(ai|memory|human|external|fallback), decisionMs, riskLevel(low|medium|high|unknown),
+decidedBy(ai|memory|rule|human|external|fallback), decisionMs, riskLevel(low|medium|high|unknown),
+ruleRef?, ruleAction?(deny|ask), deleteRelaxed?(single|scratch), cwd?,
 riskRule?(delete|discard|credentials|remote-exec|system|batch), argsSummary?, argsTruncated?,
 reason?, aiReason?, aiSource?, aiModel?, memoryCount?, agentKind?, tier?, clampedBy?,
 filePath?, fileDelta?{add,del}, threshold, routeModel?, hasSnapshot?,
