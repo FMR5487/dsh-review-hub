@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
       'setting.secMemory': '自动放行',
       'setting.secRules': '规则引擎',
       'setting.rulesEnabled': '启用规则引擎',
-      'setting.rulesEnabledNote': '命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。\n文件在 ~/.dsh/storages/review-hub/rules.yml\n工作区独立规则为 rules.<工作区目录指纹>.yml',
+      'setting.rulesEnabledNote': '默认开启。命中的调用直接放行，不送 AI、不打扰你，但仍记进台账。\n文件在 ~/.dsh/storages/review-hub/rules.yml，首次启动自动生成\n工作区独立规则为 rules.<工作区目录指纹>.yml',
       'builtin.listPlugins': '只读列出插件，不改变宿主状态',
       'builtin.readOnlyPluginList': '只读列出插件，不改变宿主状态',
       'builtin.readOnlyBundleList': '只读列出插件包与来源，不改变宿主状态',
@@ -549,7 +549,7 @@ window.__ModuleLoader__.load({
       'setting.secMemory': 'Auto-approve',
       'setting.secRules': 'Rule engine',
       'setting.rulesEnabled': 'Enable the rule engine',
-      'setting.rulesEnabledNote': 'A matching call is allowed outright — no AI, no interruption — and still recorded.\nFile: ~/.dsh/storages/review-hub/rules.yml\nPer-workspace rules live in rules.<workspace-fingerprint>.yml',
+      'setting.rulesEnabledNote': 'On by default. A matching call is allowed outright — no AI, no interruption — and still recorded.\nFile: ~/.dsh/storages/review-hub/rules.yml, generated on first start\nPer-workspace rules live in rules.<workspace-fingerprint>.yml',
       'builtin.listPlugins': 'read-only plugin listing; changes nothing on the host',
       'builtin.readOnlyPluginList': 'read-only plugin listing; changes nothing on the host',
       'builtin.readOnlyBundleList': 'read-only listing of plugin bundles and their sources',
@@ -3570,6 +3570,8 @@ window.__ModuleLoader__.load({
       // single line of small text. The heading's own spacing is enough.
       '.ah-session-pin + .ah-group{border-top:0;padding-top:0}',
       '.ah-session-pin + .ah-group .ah-group-head{margin-top:0;padding-top:2px}',
+      // A little air under the hint: flush against the heading reads as part of it.
+      '.ah-session-pin{margin-bottom:-4px}',
       // Collapsed: one quiet line, no rule anywhere near it. Open: the body draws its own rule
       // underneath, which is the only thing separating it from the first group.
       '.ah-session-pin-body + .ah-group{border-top:0}',

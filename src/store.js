@@ -41,8 +41,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	 * there (2026-11-28).
 	 */
 	argsFoldLines: 10,
-	/** Declarative rules: off until the human writes a rule file and flips this on. */
-	rulesEnabled: false,
+	/**
+	 * Declarative rules. On by default since 1.5.0: the global `rules.yml` is generated on first
+	 * mount, so the engine always has something to read, and every rule it applies is written
+	 * where the human can see it. Off remains available for anyone who wants no rule layer.
+	 */
+	rulesEnabled: true,
 	/** Show bookkeeping actions (list_bundles, install_bundle) in Chinese; display only. */
 	translateActions: false,
 	/**

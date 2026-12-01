@@ -312,7 +312,19 @@ function ruleMatches(rule, toolName, argsText) {
 		if (Object.prototype.hasOwnProperty.call(parsed, key) === false) return false;
 		const actual = parsed[key];
 		const text = typeof actual === 'string' ? actual : JSON.stringify(actual);
-		if (wanted.includes(text) === false) return false;
+		// One wildcard, deliberately: a trailing `*` means "this path and everything under it".
+		// Rules are written by hand and read by hand, so a full glob dialect would be a second
+		// language to learn for the one case that actually matters — `deny reads of ~/.ssh`.
+		const hit = wanted.some(function (value) {
+			if (value.endsWith('*') === false) return value === text;
+			// `dir/*` must also match `dir` itself, or a rule written for a directory silently
+			// misses the one call that names it without a trailing separator.
+			const prefix = value.slice(0, -1).replace(/[\\/]+$/, '');
+			const plain = text.replace(/\\/g, '/').replace(/[\\/]+$/, '');
+			const bare = prefix.replace(/\\/g, '/');
+			return plain === bare || plain.startsWith(bare + '/');
+		});
+		if (hit === false) return false;
 	}
 	return true;
 }

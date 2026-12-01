@@ -66,12 +66,13 @@ export const BUILTIN_RULES = Object.freeze([
 	// owns; these bring back text an attacker can write, and that text goes straight into the
 	// session's context. They still reach the reviewer on its normal path — the reviewer sees the
 	// call, not the page — but a person is the one who decides, because "which page" is a question
-	// the ledger cannot answer after the fact.	// ── 记账：只写智能体自己的本子 ─────────────────────────────
-	// todo_write and fact_register touch nothing but the session's own bookkeeping. They are
-	// already `memory`-tier in the chain; a rule just says so in one place instead of relying
-	// on a count having been reached.
-	rule('todoWrite', ['todo_write'], {}, 'ownLedger'),
-	rule('factRegister', ['fact_register'], {}, 'ownLedger'),
+	// the ledger cannot answer after the fact.	// ── 记账类刻意不在表里 ─────────────────────────────────────
+	// `todo_write` and `fact_register` are `memory`-tier: they never reach the approval seam at
+	// all, so a rule for them can never fire. A rule that cannot fire is worse than no rule —
+	// it reads like protection while doing nothing.
+	//
+	// The same test applies to anything added later: put it here only if `callTierOf` gives it
+	// `ai` or `human`. `memory` and `default` never ask.
 ]);
 
 /** One rule, frozen. Shorthand keeps the table above readable. */

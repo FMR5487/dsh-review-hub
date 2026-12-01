@@ -1,6 +1,7 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
 import { BUILTIN_RULES, builtinRules } from '../src/builtinRules.js';
 import { matchRule } from '../src/rules.js';
+import { callTierOf, toolsPolicyOf } from '../src/policy.js';
 
 const rules = builtinRules();
 
@@ -73,6 +74,23 @@ export const cases = [
 		},
 	},
 	{
+		name: '内置规则：每一条都真的会触发审批',
+		fn() {
+			// A rule for a `memory`-tier tool can never fire: those tools never reach the approval
+			// seam. `todo_write` / `fact_register` were listed here for months and protected nothing.
+			const policy = toolsPolicyOf({});
+			const dead = [];
+			for (const spec of BUILTIN_RULES) {
+				const args = JSON.stringify(spec.match?.params ?? {});
+				const tiers = spec.match.tools.map(function (tool) { return callTierOf(tool, args, policy); });
+				if (tiers.some(function (tier) { return tier === 'ai' || tier === 'human'; }) === false) {
+					dead.push(spec.id + ' (' + tiers.join(',') + ')');
+				}
+			}
+			assertEqual(dead.length, 0, '这些规则永远不会命中: ' + dead.join(', '));
+		},
+	},
+	{
 		name: '内置规则：网络查询刻意不放行 —— 返回值来自陌生人',
 		fn() {
 			// The only read-shaped tools whose bytes come from outside this machine. Everything else
@@ -86,7 +104,7 @@ export const cases = [
 	{
 		name: '内置规则：不带动作的只读工具也能命中',
 		fn() {
-			for (const tool of ['job_list', 'ops_status', 'list_agents', 'list_subagent_models', 'get_goal', 'todo_write', 'fact_register']) {
+			for (const tool of ['job_list', 'ops_status', 'list_agents', 'list_subagent_models', 'get_goal']) {
 				assertTrue(matchRule(rules, tool, '{}') !== undefined, tool + ' 应当被内置规则放行');
 			}
 			for (const tool of ['ops_read_files', 'read', 'ops_grep', 'grep', 'ops_glob', 'glob', 'ops_inspect_local_file', 'job_output']) {
