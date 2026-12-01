@@ -3560,15 +3560,16 @@ window.__ModuleLoader__.load({
       // what makes "these rows belong together" visible without adding another border.
       // No rule under the hint: the group heading below already separates it, and two lines
       // close together read as one element with a stray divider through it.
-      '.ah-session-pin{margin:-6px 0 -2px;padding:0 2px}',
-      '.ah-session-pin-toggle{border:0;background:none;padding:1px 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:left}',
+      '.ah-session-pin{margin:-8px 0 -8px;padding:0 2px}',
+      '.ah-session-pin-toggle{display:block;width:100%;border:0;background:none;padding:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#9aa0a6);cursor:pointer;text-align:right}',
       '.ah-session-pin-toggle:hover{color:var(--dsw-alias-label-primary,#fff);text-decoration:underline}',
       '.ah-session-pin-body{margin:2px 0 0;padding:4px 0 6px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group{display:flex;flex-direction:column;gap:2px;margin:0;padding:2px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
       '.ah-group:first-child{border-top:0}',
       // The hint line is not a group, so the group after it was drawing a rule directly under a
       // single line of small text. The heading's own spacing is enough.
-      '.ah-session-pin + .ah-group{border-top:0}',
+      '.ah-session-pin + .ah-group{border-top:0;padding-top:0}',
+      '.ah-session-pin + .ah-group .ah-group-head{margin-top:0;padding-top:2px}',
       // Collapsed: one quiet line, no rule anywhere near it. Open: the body draws its own rule
       // underneath, which is the only thing separating it from the first group.
       '.ah-session-pin-body + .ah-group{border-top:0}',
@@ -4817,7 +4818,12 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ah-settings-label' }, t('setting.model'), h('span', { className: 'ah-settings-note' }, t('setting.modelNote'))),
           modelField(t, modelDraft, commitModel)
         ),
-        // Everything 1.3.x adds sits behind this one switch.
+        // Above the context group on purpose: it costs no tokens and answers a different question
+        // — "where am I" versus "what did we just discuss". A missing working directory is a
+        // correctness problem, not a budget one, so it leads.
+        row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled'), flipSession('aiEnvEnabled')),
+        row('ai-tool-brief', t('setting.aiToolBrief'), t('setting.aiToolBriefNote'), sessionBool('aiToolBrief'), flipSession('aiToolBrief')),
+        // Everything 1.3.x adds sits behind this one switch; the two knobs below are what it buys.
         row('ai-context', t('setting.aiContext'), t('setting.aiContextNote'), sessionBool('aiContextEnabled'), flipSession('aiContextEnabled')),
         // The hairline marks the two knobs as what the switch brought in, not as siblings.
         config.aiContextEnabled === true
@@ -4830,11 +4836,6 @@ window.__ModuleLoader__.load({
               : null,
           ])
           : null,
-        row('ai-tool-brief', t('setting.aiToolBrief'), t('setting.aiToolBriefNote'), sessionBool('aiToolBrief'), flipSession('aiToolBrief')),
-        // Its own switch, not a child of the context group: it costs no tokens and answers a
-        // different question — "where am I" versus "what did we just discuss". A missing
-        // working directory is a correctness problem, not a budget one.
-        row('ai-env', t('setting.aiEnv'), t('setting.aiEnvNote'), sessionBool('aiEnvEnabled'), flipSession('aiEnvEnabled')),
         ] : []),
 
         ]),
