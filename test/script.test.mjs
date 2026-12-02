@@ -117,4 +117,27 @@ export const cases = [
 			assertEqual(scriptArgumentsOf('node a.js && node b.js').length, 2, '两个都要读');
 		},
 	},
+	{
+		name: 'script: 套娃被点名而不是被吞掉',
+		fn() {
+			// `execSync("node build.js")` is not itself a hard risk — build.js may be ordinary. What
+			// must not happen is the digest ending at "executes something" and reading as a dead end.
+			const scan = js(["import { execSync } from 'node:child_process';", "execSync('node build.js');"].join('\n'));
+			assertEqual(scan.dangerHits.length, 0, '本身不是 L0');
+			assertTrue(scan.runs.includes('build.js'), '要点名它还会跑 build.js');
+			const text = digestOf(scan, { name: 'deploy.js' });
+			assertTrue(text.indexOf('runs another script, not read: build.js') > 0, '摘要里要写明未读');
+		},
+	},
+	{
+		name: 'script: 嵌套只认一层，不递归打开',
+		fn() {
+			// The reader names what would run; it never opens it. Recursion has no floor — a build
+			// script can reach twenty files and node_modules — and an approval that takes unbounded
+			// disk reads is worse than one that says what it did not do.
+			const scan = js("exec('node a.js && node b.js')");
+			assertEqual(scan.runs.length, 2, '两个都点名');
+			assertEqual(scan.runs.join(','), 'a.js,b.js');
+		},
+	},
 ];

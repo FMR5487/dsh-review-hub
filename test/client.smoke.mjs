@@ -235,11 +235,20 @@ export const cases = [
 				assertTrue(zh['setting.deleteRelaxNote'] !== undefined && en['setting.deleteRelaxNote'] !== undefined);
 				const drawer = JSON.stringify(mod.__test.settingsPanel({ locale: 'dsh-review-hub' }));
 				assertTrue(drawer.includes('delete-relax'), '设置页必须能画出这个开关');
-			// 长臂管辖的开关：与删除放宽同组、同在 AI 审批组末尾、中英齐全。
-			assertTrue(zh['setting.scriptScan'] !== undefined && en['setting.scriptScan'] !== undefined, '脚本扫描必须有中英文案');
-			assertTrue(zh['setting.scriptScanNote'] !== undefined && en['setting.scriptScanNote'] !== undefined);
+			// 长臂管辖的开关只管摘要，不管 L0 读不读 —— 这一点必须写进文案，否则用户会
+			// 以为关掉它就不再看脚本了。
+			assertTrue(zh['setting.scriptDigest'] !== undefined && en['setting.scriptDigest'] !== undefined, '摘要开关必须有中英文案');
+			assertTrue(zh['setting.scriptDigestNote'] !== undefined && en['setting.scriptDigestNote'] !== undefined);
+			assertTrue(zh['setting.scriptDigestNote'].indexOf('不影响 L0') >= 0, '中文说明必须写明关掉不影响 L0');
+			assertTrue(en['setting.scriptDigestNote'].indexOf('does not blind L0') >= 0, '英文说明同样');
+			assertTrue(zh['setting.scriptDigestNote'].indexOf('token') >= 0, '说明里要写清多花多少');
 			const drawer2 = JSON.stringify(mod.__test.settingsPanel({ locale: 'dsh-review-hub' }));
-			assertTrue(drawer2.includes('script-scan'), '设置页必须能画出这个开关');
+			assertTrue(drawer2.includes('script-digest'), '设置页必须能画出这个开关');
+			// 脚本命中时，两张卡都必须说清是哪一行 —— 命令行本身是干净的，只说「命中 L0」
+			// 等于让人对着一条无害的命令发呆。
+			assertTrue(zh['dock.pendingScriptRisk'] !== undefined && en['dock.pendingScriptRisk'] !== undefined, '卡片文案中英齐全');
+			assertTrue(zh['dock.pendingScriptRisk'].indexOf('{file}') > 0 && zh['dock.pendingScriptRisk'].indexOf('{line}') > 0, '中文文案两个占位符都在');
+			assertTrue(en['dock.pendingScriptRisk'].indexOf('{file}') > 0 && en['dock.pendingScriptRisk'].indexOf('{line}') > 0, '英文同样');
 				const rulesAt = drawer.indexOf('setting.secRules');
 				const relaxAt = drawer.indexOf('delete-relax');
 				assertTrue(relaxAt > 0 && (rulesAt < 0 || relaxAt < rulesAt), '删除放宽在规则引擎之前（属于 AI 审批组）');

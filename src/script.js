@@ -220,10 +220,39 @@ export function scanScript(code, options = {}) {
 		reads: reads,
 		imports: imports,
 		env: env,
+		// Scripts this one would start in turn. Named, never followed: the recursion has no floor
+		// (a build script can reach twenty files, node_modules, generated ones), and an approval
+		// that takes unbounded disk reads is worse than an approval that says what it did not do.
+		runs: runsOf(effects),
 		omitted: { lines: lines.length, codeLines: codeLines, commentLines: commentLines, blankLines: blankLines },
 		lines: lines.length,
 		chars: text.length,
 	};
+}
+
+/**
+ * The scripts an `execute` effect would start, read off its literal argument.
+ *
+ * `execSync('node build.js')` and `spawn('node', ['build.js'])` both name a file that is about to
+ * run, and neither is a hard risk by itself — `build.js` may be perfectly ordinary. What matters
+ * is that the reader *says so*, because a digest ending at "executes something" reads as "that is
+ * the end of it", and it is not.
+ *
+ * One level. The caller may read these and stop again, which is how depth stays bounded by a
+ * number a human can hold in their head.
+ */
+function runsOf(effects) {
+	const out = [];
+	for (const effect of effects) {
+		if (effect.kind !== 'execute') continue;
+		// The whole call text, so `exec("node build.js")` (target was not parsed as a plain literal
+		// because the family pattern stopped at the paren) and `execSync("node build.js")` agree.
+		const source = effect.target !== '' ? effect.target : effect.raw;
+		for (const name of scriptArgumentsOf(source)) {
+			if (out.includes(name) === false) out.push(name);
+		}
+	}
+	return out;
 }
 
 /**
@@ -270,6 +299,12 @@ export function digestOf(scan, file = {}) {
 	if (scan.env.length > 0) {
 		const flagged = scan.env.filter(function (name) { return SECRET_NAME.test(name); });
 		out.push('  env: ' + scan.env.slice(0, 6).join(', ') + (scan.env.length > 6 ? ' …' : '') + (flagged.length > 0 ? '   ← names a credential' : ''));
+	}
+
+	// What this one starts in turn. A digest that ends at "executes something" reads as "that is
+	// the end of it"; naming the file is the difference between a summary and a dead end.
+	if (Array.isArray(scan.runs) && scan.runs.length > 0) {
+		out.push('  runs another script, not read: ' + scan.runs.slice(0, 4).join(', ') + (scan.runs.length > 4 ? ' …' : ''));
 	}
 
 	// The one claim about what is NOT shown, and it is a count, not a guess.

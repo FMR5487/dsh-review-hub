@@ -393,6 +393,10 @@ function pendingRow(request, id, started, extra) {
 	if (extra?.argsSummary !== undefined) row.argsSummary = extra.argsSummary;
 	row.riskLevel = extra?.riskLevel ?? 'unknown';
 	if (extra?.riskRule !== undefined) row.riskRule = extra.riskRule;
+	// Carried on the *pending* row too, not just the finished one: the card that asks the human is
+	// drawn from this row, and "hit L0" without the file and line is a red label over a command
+	// that looks innocent.
+	if (extra?.scriptHit !== undefined) row.scriptHit = extra.scriptHit;
 	return row;
 }
 
@@ -691,12 +695,13 @@ async function answerer(request, next) {
 	const fileMode = settings?.fileFingerprint === true && filePath !== '';
 	const fp = fpInfo === undefined ? undefined : (fileMode === true ? fileFingerprintOf(toolName, filePath) : fpInfo.fp);
 	const agentKind = classifyAgent(request?.agent);
-	// Read what this call is about to run *before* deciding, so a script whose contents are a hard
-	// risk is L0 rather than a clean command line handed to the reviewer. One read, used by both
-	// layers below: L0 takes the danger hits, the reviewer gets the digest.
-	const scripts = settings?.scriptScanEnabled === false
-		? []
-		: scriptsFor(toolName, argsText, workspaceOfSession(sessionId) || workingDirectoryOf(events));
+	// Read what this call is about to run, before deciding anything.
+	//
+	// Unconditional on purpose: this is not a preference, it is whether L0 can see. A setting here
+	// would mean "you may blind the layer that exists to catch the worst case", and the user who
+	// turned it off for speed would believe they had made a considered trade. What they would have
+	// done is made `node danger.js` look reviewed while nothing read it.
+	const scripts = scriptsFor(toolName, argsText, workspaceOfSession(sessionId) || workingDirectoryOf(events));
 	const scriptHits = [];
 	const scriptDigests = [];
 	for (const item of scripts) {
@@ -707,7 +712,8 @@ async function answerer(request, next) {
 		}
 		const scan = scanScript(item.script, { language: languageOf(item.name) });
 		for (const hit of scan.dangerHits) scriptHits.push({ ...hit, file: item.name });
-		if (scan.dangerHits.length === 0) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes }));
+		// The digest is a *reviewer* benefit, so it follows the reviewer's switch. L0 above does not.
+		if (settings?.scriptDigestEnabled !== false) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes, runs: scan.runs }));
 	}
 	const scriptRisk = scriptHits.length === 0 ? undefined : (scriptHits.find((hit) => hit.rule !== 'unreadable') ?? scriptHits[0]);
 	const { tier: baseTier, hardRisk, coarse, hardRiskExempt, deleteRelaxed } = classify(toolName, argsText, { toolsPolicy: toolsPolicyOf(settings), credentialExempt: settings?.credentialExemptPaths, deleteRelax: settings?.deleteRelaxEnabled !== false, scriptRisk });
@@ -738,6 +744,10 @@ async function answerer(request, next) {
 		argsSummary: evidence.argsSummary,
 		riskLevel: hardRisk === undefined && softRisk === false ? 'unknown' : 'high',
 		riskRule: hardRisk === undefined ? (softRisk === true ? deleteRelaxed.rule : undefined) : hardRisk.rule,
+		// Which script line tripped L0, when one did. Computed above, before the row exists.
+		scriptHit: hardRisk !== undefined && hardRisk.script !== undefined
+			? { file: hardRisk.script.file, line: hardRisk.script.line, rule: hardRisk.script.rule, text: hardRisk.script.text, why: hardRisk.script.why }
+			: undefined,
 	});
 	row.agentKind = agentKind;
 	row.tier = tier;

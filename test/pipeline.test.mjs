@@ -359,4 +359,25 @@ export const cases = [
 			void root;
 		},
 	},
+	{
+		name: '长臂管辖：关掉摘要，L0 仍然读脚本（开关只管 AI 的视野）',
+		async fn() {
+			// This is the whole reason the two were split: a switch named "read the script" would let
+			// a user blind L0 while believing they had traded away a little prompt detail.
+			const { answer, store } = await boot('pipe-script-nodigest');
+			await store.writeSettings({ scriptDigestEnabled: false });
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			const ws = await freshRoot('pipe-script-ws2');
+			writeFileSync(join(ws, 'danger.js'), 'fs.rmSync("/", { recursive: true });\n');
+			const events = [
+				{ type: 'tool/call', data: { callId: 'c1', name: 'ops_bash', arguments: JSON.stringify({ command: 'node danger.js', workdir: ws }) } },
+				{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+			];
+			await answer({ toolName: 'ops_bash', callId: 'c1', reason: 'run it', agent: { id: 's1', session: { events } } }, humanNext());
+			const row = (await store.query({ session: 's1' })).entries[0];
+			assertEqual(row.decidedBy, 'human', '关了摘要照样拦');
+			assertEqual(row.aiSkip, 'hard-risk:delete');
+			assertEqual(row.scriptHit.file, 'danger.js', '照样点名文件');
+		},
+	},
 ];

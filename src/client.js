@@ -31,6 +31,9 @@ window.__ModuleLoader__.load({
       'dock.pendingAi': 'AI 建议人工 · {risk} · {reason}',
       'dock.pendingLine': '等待审批中 {time}',
       'dock.pendingDanger': '命中 L0 硬风险（{rule}）：不送 AI、不计记忆，直接交给你',
+      // Says WHERE it hit. The command line is clean by design in this case, so without the file
+      // and the line the human is looking at "node build.js" and a red label, with nothing to act on.
+      'dock.pendingScriptRisk': '脚本 {file} 第 {line} 行命中 L0（{rule}）：不送 AI，直接交给你',
       'dock.dismiss': '关闭',
       'bar.strip': '共 {total} 条 · 放行 {allow} · 拒绝 {deny} · 取消 {cancelled} · 不可用 {unavailable}',
       'bar.total': '共 {n} 条',
@@ -311,8 +314,8 @@ window.__ModuleLoader__.load({
       'config.modelLocalPinned': '本会话使用独立设置（点这里查看）',
       'config.modelLocalNote': '开启后，下面的 AI 审批、自动放行、规则引擎三组设置只对这一条会话生效，其他会话不受影响。\n关闭时本会话回到全局设置；会话里的那份副本会被丢弃。',
       'setting.secAi': 'AI 审批',
-      'setting.scriptScan': '读一遍要运行的脚本',
-      'setting.scriptScanNote': '默认开启。`node test.js` 这样的命令，命令行本身是干净的——脚本里写着什么，L0 和评审都看不见。开启后会在判定前把脚本读一遍：\n· 脚本里有 L0 认识的东西（删目录、丢改动、碰凭据、远程执行）→ 直接转人工，不送 AI、不花钱；\n· 没有 → 给评审一份「摘要 + 证据行」：引了什么能力、写/删/执行/外发到了哪里、读了什么，并注明有多少行没引用。\n只读本机、只读 64KB 以内、二进制与凭据路径一律不读；读不到会在台账里写明，不当成「没问题」。',
+      'setting.scriptDigest': '把脚本摘要一起送给 AI',
+      'setting.scriptDigestNote': '默认开启，每次评审约多 80–140 token。\n开启后，命令要运行的脚本会被读一遍，把「引了什么能力、写/删/执行/外发到了哪里、读了什么」连同证据行一起送给评审；脚本再调用脚本时只读一层，并写明「还会运行 xx，未读」。\n**关掉它不影响 L0**：脚本照样会被读，里面有删目录、丢改动、碰凭据、远程执行时仍然直接转人工、不送 AI。它决定的只是「AI 能看多细」。\n只读 64KB 以内、二进制与凭据路径一律不读；读不到会在台账里写明，不当成「没问题」。',
       'setting.deleteRelax': '删除放宽：单个具名文件',
       'setting.deleteRelaxNote': '默认开启。只放宽这一种形状：删除一个具名文件——不带递归、不带通配、不是目录、不跳上级、一行只删一次；其余删除照旧直接转人工。\n放宽的是「谁来看这条」，不是「能不能自动放行」：风险仍是高，记忆和文件级自动放行都不适用，所以这类删除永远不会被学成免审；最后交给 AI 还是交给你，仍由这个工具的档位决定。\n关掉它 = 每一处删除都直接问你，包括自己刚建好又要删掉的探针脚本。',
       'setting.tokens': '一条审批约需 {min}~{max} Token（估算，随下面开关变化）',
@@ -419,6 +422,7 @@ window.__ModuleLoader__.load({
       'dock.pendingAi': 'AI suggests a human · {risk} · {reason}',
       'dock.pendingLine': 'Awaiting approval since {time}',
       'dock.pendingDanger': 'Hit L0 hard risk ({rule}): not sent to the AI, never learned, straight to you',
+      'dock.pendingScriptRisk': 'Line {line} of {file} hits L0 ({rule}): not sent to the AI, straight to you',
       'dock.dismiss': 'Dismiss',
       'bar.strip': '{total} total · {allow} allowed · {deny} denied · {cancelled} cancelled · {unavailable} unavailable',
       'bar.total': '{n} total',
@@ -699,8 +703,8 @@ window.__ModuleLoader__.load({
       'config.modelLocalPinned': 'This session keeps its own settings (click to view)',
       'config.modelLocalNote': 'While on, the three groups below — AI review, auto-pass and the rule engine — apply to this session only.\nTurning it off returns the session to the global settings and drops its own copy.',
       'setting.secAi': 'AI review',
-      'setting.scriptScan': 'Read the script before running it',
-      'setting.scriptScanNote': 'On by default. `node test.js` is a clean command line — whatever the file does is invisible to both L0 and the reviewer. Turning this on reads that file before the decision:\n· the script contains something L0 names (deleting a directory, discarding work, credentials, remote execution) → straight to a human, no model, no cost;\n· otherwise → the reviewer gets a digest with evidence: what was imported, where it writes / removes / executes / sends, what it reads, and how many lines were not quoted.\nLocal reads only, 64 KB at most; binaries and credential paths are never read, and a failed read is recorded instead of being treated as "nothing to see".',
+      'setting.scriptDigest': 'Send the script digest to the reviewer',
+      'setting.scriptDigestNote': 'On by default; about 80–140 tokens more per review.\nThe script a command is about to run gets read, and the reviewer is told what it imports, where it writes / removes / executes / sends, what it reads — each with the line that proves it. A script that starts another script is followed one level and the rest is named as not read.\n**Turning this off does not blind L0**: the file is still read, and a script containing a deletion, a discard, credentials or remote execution still goes straight to a human without the model. This switch only decides how much the reviewer sees.\nReads stay under 64 KB; binaries and credential paths are never read, and a failed read is recorded instead of being treated as "nothing to see".',
       'setting.deleteRelax': 'Delete relaxation: one named file',
       'setting.deleteRelaxNote': 'On by default. Only this one shape is relaxed: removing one named file — no recursive flag, no wildcard, not a directory, no `..`, and one deletion per line; every other deletion still comes straight to you.\nIt changes who looks at this row, not whether it can auto-pass: the risk stays high, and memory and file auto-pass never apply, so such a delete can never be learned into a silent pass; whether it reaches the reviewer or you still follows the tool tier.\nTurn it off to be asked about every deletion, including the probe script you just created and are about to remove.',
       'setting.tokens': 'One review costs about {min}~{max} tokens (estimate; follows the switches below)',
@@ -2483,7 +2487,12 @@ window.__ModuleLoader__.load({
           // are three different things to act on.
           sub.textContent = typeof row.aiError === 'string' && row.aiError !== '' ? String(row.aiError) : t('dock.pendingFailed');
         } else if (dangerous === true) {
-          sub.textContent = t('dock.pendingDanger', { rule: String(row.riskRule || t('row.highRisk')) });
+          // A script that tripped L0 says which file and which line: "high risk" alone sends the
+          // human hunting through a command that looks perfectly innocent.
+          const hit = row.scriptHit;
+          sub.textContent = hit !== undefined && hit !== null && typeof hit.file === 'string'
+            ? t('dock.pendingScriptRisk', { file: hit.file, line: String(hit.line === undefined ? '?' : hit.line), rule: String(hit.rule || row.riskRule || '') })
+            : t('dock.pendingDanger', { rule: String(row.riskRule || t('row.highRisk')) });
         } else {
           sub.textContent = t('dock.pendingLine', { time: stampOf(row.startedAt) });
         }
@@ -4252,9 +4261,13 @@ window.__ModuleLoader__.load({
             spin: stillReviewing,
             chip: '',
             main: String(row.toolName || '') + ' · ' + String(row.argsSummary || row.reason || '').slice(0, 160),
-            sub: stillReviewing
-              ? t('dock.pendingReviewing', { sec: waited, spin: '' })
-              : t('dock.pendingLine', { time: stampOf(row.startedAt) }),
+            // A script hit is the one case where "waiting for you" is not enough: the command
+            // line looks innocent, so this card has to say which file and which line.
+            sub: row.scriptHit !== undefined && row.scriptHit !== null && typeof row.scriptHit.file === 'string'
+              ? t('dock.pendingScriptRisk', { file: row.scriptHit.file, line: String(row.scriptHit.line === undefined ? '?' : row.scriptHit.line), rule: String(row.scriptHit.rule || row.riskRule || '') })
+              : (stillReviewing
+                ? t('dock.pendingReviewing', { sec: waited, spin: '' })
+                : t('dock.pendingLine', { time: stampOf(row.startedAt) })),
             extra: [iconButton('close', t('dock.dismiss'), function () {
               dismissed.add(String(row.id));
               store.pending = store.pending.filter(function (item) { return item.id !== row.id; });
@@ -4649,7 +4662,7 @@ window.__ModuleLoader__.load({
         'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
         'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
         'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
-        'rulesEnabled', 'deleteRelaxEnabled', 'scriptScanEnabled',
+        'rulesEnabled', 'deleteRelaxEnabled',
       ];
 
       const writeScoped = async function (patch) {
@@ -4930,7 +4943,7 @@ window.__ModuleLoader__.load({
         // Last in this group on purpose: it narrows L0 (the only layer that can be narrowed), so
         // it belongs at the end of "what the reviewer is allowed to see", not in the middle of
         // the AI switches. It governs a deletion, not a review.
-        row('script-scan', t('setting.scriptScan'), t('setting.scriptScanNote'), config.scriptScanEnabled !== false, flip('scriptScanEnabled')),
+        row('script-digest', t('setting.scriptDigest'), t('setting.scriptDigestNote'), config.scriptDigestEnabled !== false, flip('scriptDigestEnabled')),
         row('delete-relax', t('setting.deleteRelax'), t('setting.deleteRelaxNote'), config.deleteRelaxEnabled !== false, flip('deleteRelaxEnabled')),
         ]),
         group('memory', t('setting.secMemory'), [

@@ -165,10 +165,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	 */
 	deleteRelaxEnabled: true,
 	/**
-	 * Whether a command that runs a script gets read before it is judged. On by default: without it
-	 * `node test.js` is a clean line whatever the file does.
+	 * Whether the reviewer is shown a digest of the script a command will run.
+	 *
+	 * On by default. This one **is** a preference, which is why it is separate from the reading
+	 * itself: the digest costs prompt tokens (about 80 at p50, 140 at worst) and buys judgement.
+	 * Turning it off changes what the reviewer knows — never what L0 sees. Scripts are read either
+	 * way, so a script containing a deletion still goes straight to a human.
 	 */
-	scriptScanEnabled: true,
+	scriptDigestEnabled: true,
 	/**
 	 * Deltas on top of the built-in AI baseline (`DEFAULT_AI_TOOLS` in policy.js):
 	 * `aiTools` adds tools, `aiToolsDeny` removes them and wins. The memory-tier tools
@@ -324,7 +328,7 @@ export const SESSION_FIELDS = Object.freeze([
 	'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
 	'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
 	'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
-	'rulesEnabled', 'deleteRelaxEnabled', 'scriptScanEnabled',
+	'rulesEnabled', 'deleteRelaxEnabled',
 ]);
 
 export function clampSettings(patch, base = DEFAULT_SETTINGS) {
@@ -370,7 +374,7 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	const langOk = (value) => value === '' || (typeof value === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/.test(value));
 	if (langOk(patch.reviewerLocale)) next.reviewerLocale = patch.reviewerLocale;
 	if (langOk(patch.panelLocale)) next.panelLocale = patch.panelLocale;
-	for (const key of ['rulesEnabled', 'deleteRelaxEnabled', 'scriptScanEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
+	for (const key of ['rulesEnabled', 'deleteRelaxEnabled', 'scriptDigestEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
 		if (typeof patch[key] === 'boolean') next[key] = patch[key];
 	}
 	for (const [key, bounds] of Object.entries(BOUNDS)) {
