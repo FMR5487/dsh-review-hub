@@ -155,6 +155,29 @@ export const cases = [
 		},
 	},
 	{
+		name: '台账：模型名只写给真的评审过的行',
+		async fn() {
+			// 1.0.59 copied routeModel into aiModel on every row so failed reviews would not bucket
+			// as (unknown); store.js already did that on its own. The extra copy made "aiModel"
+			// mean "this session's lane" instead of "who judged it", so rule- and memory-decided
+			// rows started showing a model in the panel (2026-12-02).
+			const { answer, store } = await boot('pipe-model-field');
+			// Pinned, so routeOf has something to write: without it the test would pass by silence.
+			await store.writeSettings({ reviewerModel: 'p/pinned-lane' });
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			await answer(request('plugin_manager', 'r1', 's1', { args: { action: 'list_plugins' } }), humanNext());
+			for (let i = 0; i < 4; i += 1) await answer(request('ops_bash', 'c' + i, 's1'), humanNext());
+			const rows = (await store.query({ session: 's1' })).entries;
+			const rule = rows.find((row) => row.decidedBy === 'rule');
+			const memory = rows.find((row) => row.decidedBy === 'memory');
+			assertTrue(rule !== undefined, '内置规则应当放行 plugin_manager list_plugins');
+			assertEqual(rule.aiModel, undefined, '规则放行的行不该有模型名');
+			assertEqual(rule.routeModel, 'p/pinned-lane', '但这条会话的线路仍然记下来');
+			assertTrue(memory !== undefined, '第四次应当由记忆放行');
+			assertEqual(memory.aiModel, undefined, '记忆放行的行不该有模型名');
+		},
+	},
+	{
 		name: '会话隔离：别的会话同一操作仍然转人工',
 		async fn() {
 			const { answer, store } = await boot('pipe-session');

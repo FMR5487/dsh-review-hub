@@ -548,9 +548,21 @@ export const cases = [
 			assertEqual(bag.rowFingerprintOf({ key: 'session-1\u0000deadbeef' }), 'deadbeef');
 			assertEqual(bag.rowFingerprintOf({ key: 'no-separator' }), '');
 			// 日期左边的模型名：评审车道优先于会话车道
-			assertEqual(bag.rowModelOf({ decidedBy: 'human', aiModel: 'p/reviewer', routeModel: 'p/lane' }).text, 'p/reviewer');
+			// 「AI 打回、人工定」的行：评审真的看过，所以挂评审那条车道（不是会话那条）。
+			assertEqual(bag.rowModelOf({ decidedBy: 'human', aiSource: 'ai', aiModel: 'p/reviewer', routeModel: 'p/lane' }).text, 'p/reviewer');
 			assertEqual(bag.rowModelOf({ decidedBy: 'ai', routeModel: 'p/lane' }).text, 'p/lane');
 			assertEqual(bag.rowModelOf({ decidedBy: 'human' }), null, '没经过 AI 就没有模型名');
+			// routeModel 是「这条会话的线路」，不是「谁看过这一行」。规则/记忆的行即使记了线路，
+			// 也不能挂模型名——1.0.59 把 routeModel 抄进 aiModel，这一行就全挂了（2026-12-02）。
+			assertEqual(bag.rowModelOf({ decidedBy: 'rule', routeModel: 'p/lane' }), null, '规则行不挂模型名');
+			assertEqual(bag.rowModelOf({ decidedBy: 'memory', routeModel: 'p/lane' }), null, '记忆行不挂模型名');
+			// 老台账里 153 行带着 1.0.59 抄进来的 aiModel。台账不改写，判据在显示层：
+			// 没有评审结论的行，即使存着模型名也不显示。
+			assertEqual(bag.rowModelOf({ decidedBy: 'human', aiSkip: 'tier:memory', aiModel: 'p/stale', routeModel: 'p/lane' }), null, '没评审的老行不显示模型名');
+			assertEqual(bag.rowModelOf({ decidedBy: 'human', aiSource: 'ai', aiModel: 'p/rev' }).text, 'p/rev', '真评审的行仍然显示');
+			assertEqual(bag.rowModelOf({ decidedBy: 'human', aiSource: 'cache', aiModel: 'p/rev' }).text, 'p/rev', '缓存命中也算评审过');
+			assertEqual(bag.rowModelOf({ decidedBy: 'ai', aiSource: 'ai' }), null, '评审放行但没有 model 字段时不编一个');
+			assertEqual(bag.rowModelOf({ decidedBy: 'human', routeModel: 'p/lane', aiSource: 'error' }), null, '评审失败也不挂');
 			const bare = bag.laneParts('ops-lane');
 			assertEqual(bare.provider, '', '没有提供商就不显示');
 			assertEqual(bare.model, 'ops-lane');

@@ -1568,14 +1568,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The AI lane that decided a row, shown just before its timestamp. Memory and
-     * human decisions have no model to show, and a lane nobody recorded stays empty
-     * rather than inventing one.
+     * The AI lane that decided a row, shown just before its timestamp.
+     *
+     * Two fields, two different facts, and the difference is the whole point:
+     *
+     *   aiModel     the lane that actually produced a verdict. Absent on a failed review,
+     *               and absent on every row a reviewer never saw.
+     *   routeModel  the lane this decision was resolved against. Present on any row the
+     *               session had a lane for, rule- and memory-decided ones included.
+     *
+     * So a row may only be *labelled* with a model when a reviewer decided it. aiModel alone
+     * says that; routeModel says nothing about who looked. The second branch below used to be
+     * a fallback for old rows and survives for that reason only — gated on decidedBy 'ai',
+     * which is exactly the case where both fields name the same lane.
+     *
+     * The bug this replaces: 1.0.59 copied routeModel into aiModel on every row, so the first
+     * branch matched everywhere and a rule-decided row wore a model name (2026-12-02).
      */
     function rowModelOf(entry) {
       if (entry === null || typeof entry !== 'object') return null;
-      // The lane that actually reviewed wins over the session's lane: with a pinned
-      // reviewer they differ, and the row should name the judge.
+      // The stored field is not trusted on its own: 153 rows in the local ledger carry an
+      // `aiModel` they never earned, written by the 1.0.59 copy. The ledger is not rewritten —
+      // it is a record — so the rule lives here, where it also covers every future write path.
+      const verdict = entry.aiSource === 'ai' || entry.aiSource === 'cache' || entry.decidedBy === 'ai';
+      if (verdict !== true) return null;
       const reviewed = typeof entry.aiModel === 'string' ? entry.aiModel : '';
       const lane = reviewed !== ''
         ? reviewed

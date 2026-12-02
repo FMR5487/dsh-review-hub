@@ -836,7 +836,11 @@ export function createRoutes(deps) {
 				});
 				sendJson(res, 200, {
 					ok: true,
-					row: { id: row.id, ts: row.ts, toolName: row.toolName, aiModel: row.aiModel, decidedBy: row.decidedBy, outcome: row.outcome },
+					// `aiModel` is the lane that produced a verdict and is absent on a failed review; this
+					// view is "which lane was this prompt sent to", which routeModel answers exactly. The
+					// fallback belongs here and not in the ledger: a stored aiModel means "a judge", and
+					// copying the route into it is what put a model name on rule-decided rows (2026-12-02).
+					row: { id: row.id, ts: row.ts, toolName: row.toolName, aiModel: row.aiModel ?? row.routeModel ?? '', decidedBy: row.decidedBy, outcome: row.outcome },
 					system: replay.system,
 					user: replay.user,
 					missing: replay.missing,

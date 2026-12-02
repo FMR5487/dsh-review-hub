@@ -928,11 +928,18 @@ async function answerer(request, next) {
 	if (callId !== undefined) finished.callId = callId;
 	// The lane this decision was resolved against (memory/human rows included): the
 	// panel decides what to show, the row just records the fact.
+	//
+	// `routeModel` is that fact. `aiModel` is a different one — the lane that actually produced
+	// a verdict — and it is written below from `aiNote.model`, so a row the reviewer never saw
+	// carries no model at all.
+	//
+	// 1.0.59 also copied routeModel into aiModel here, to stop failed reviews bucketing as
+	// "(unknown)" on the stats page. That patch was the second half of a two-part fix and was
+	// not needed: store.js already falls back to routeModel when aiModel is absent (same commit).
+	// What it did add was a lie — `decidedBy: rule` and `memory` rows started carrying a model
+	// name, and the panel reads aiModel as "this is who judged it" (removed 2026-12-02).
 	if (lane !== undefined && typeof lane.provider === 'string' && typeof lane.model === 'string') {
 		finished.routeModel = lane.provider + '/' + lane.model;
-		// The stats page groups by aiModel; without this every failed/aborted review (which has
-		// no verdict, hence no aiNote.model) was bucketed as "(unknown)".
-		finished.aiModel = finished.routeModel;
 	}
 	// A relaxed delete has no `hardRisk` (it is reviewable), yet its row must still name the class
 	// that caught it — the panel prints "删除类" from this field, and `deleteRelaxed` only says why
