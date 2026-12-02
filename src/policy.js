@@ -74,7 +74,12 @@ const SECRET_PATHS = [
 	/\bsk-[A-Za-z0-9_-]{16,}/,
 	// Reading these is the same event as leaking them: an env file, a certificate, a
 	// saved credential blob, or the channel pack's account list / token ledger.
-	/\.env(\.[A-Za-z0-9_-]+)?\b/i,
+	//
+	// The leading boundary is load-bearing: without it `process.env.API_KEY` matched — the dot in
+	// `process.env` is a dot, and `.API_KEY` looks exactly like a suffix — so reading an environment
+	// variable was classified as reading a `.env` file and went straight to a human. Four such
+	// lines were sitting in the local ledger as credential hits (found 2026-12-02).
+	/(^|[^A-Za-z0-9_])[\\/]?\.env(\.[A-Za-z0-9_-]+)?\b/i,
 	/\.pem\b/i,
 	/\bcredentials\.json\b/i,
 	/[\\/]channel-pack[\\/]/i,
@@ -215,7 +220,14 @@ const BATCH_DESTRUCTION = [
  *   path    — every tool: these patterns match a path or a literal secret, which is
  *             exactly as meaningful in `edit {file_path: ".env"}` as in a shell line.
  */
-const CLASSES = [
+/**
+ * The table itself, exported for the script reader.
+ *
+ * A script is judged by the same six classes as a command line — `rm -rf /` inside a `.sh` is the
+ * same deletion as `rm -rf /` on a shell. Two copies of these patterns would drift, and the copy
+ * that falls behind is always the one nobody is looking at.
+ */
+export const HARD_RISK_PATTERNS = [
 	{ rule: 'delete', label: '删除类', patterns: DELETE, shape: 'command' },
 	{ rule: 'discard', label: '丢弃改动', patterns: DISCARD, shape: 'command' },
 	{ rule: 'credentials', label: '凭据类', patterns: SECRET_PATHS, shape: 'path' },
@@ -223,6 +235,10 @@ const CLASSES = [
 	{ rule: 'system', label: '系统级', patterns: SYSTEM_LEVEL, shape: 'command' },
 	{ rule: 'batch', label: '批量破坏', patterns: BATCH_DESTRUCTION, shape: 'command' },
 ];
+
+// The old name, kept for the two readers inside this file: renaming them all in one go would
+// touch lines that have nothing to do with the export.
+const CLASSES = HARD_RISK_PATTERNS;
 
 /** Stable, secret-free JSON so the same action always fingerprints the same. */
 export function normalizeArgs(args) {
@@ -448,7 +464,8 @@ function plainDeleteTarget(statement) {
 const JS_STRING_ARG = /^\s*(["'])([^"'`$\\]*)\1\s*\)/;
 
 /**
- * Where the literals and comments are in a piece of JavaScript.
+ * Where the literals and comments are in a piece of JavaScript. Exported so the script reader can
+ * tell "this line executes" from "this line mentions", the same distinction the L0 class needs.
  *
  * The L0 delete class has to read JavaScript source, and JavaScript source *contains* JavaScript
  * source: this project writes test files whose text is `assert(fs.unlinkSync("x"))`, and a program
@@ -462,7 +479,7 @@ const JS_STRING_ARG = /^\s*(["'])([^"'`$\\]*)\1\s*\)/;
  * Not handled: regular-expression literals. They are escaped in practice (`/fs\\.unlinkSync\\(/`),
  * so a deletion spelled inside one does not match the class in the first place.
  */
-function jsLiteralSpans(code) {
+export function codeSpansOf(code) {
 	const spans = [];
 	const text = String(code);
 	let i = 0;
@@ -470,9 +487,14 @@ function jsLiteralSpans(code) {
 		const ch = text.charAt(i);
 		const next = text.charAt(i + 1);
 		if (ch === '/' && next === '/') {
+			// The span starts where the comment starts. It used to be recorded *after* moving the
+			// cursor, as a zero-width pair at the newline — which no `inside` test can ever match,
+			// so a line comment never protected anything. Nothing depended on it until the script
+			// reader started asking "is this line code or comment" (2026-12-02).
 			const end = text.indexOf('\n', i);
-			i = end < 0 ? text.length : end;
-			spans.push([i, i]);
+			const stop = end < 0 ? text.length : end;
+			spans.push([i, stop]);
+			i = stop;
 			continue;
 		}
 		if (ch === '/' && next === '*') {
@@ -512,7 +534,7 @@ function inSpans(spans, index) {
 
 /** The first JavaScript deletion that is really code, or -1 when every match sits in a literal. */
 function jsDeleteAt(code) {
-	const spans = jsLiteralSpans(code);
+	const spans = codeSpansOf(code);
 	const pattern = new RegExp(JS_DELETE.source, 'gm');
 	let match;
 	while ((match = pattern.exec(code)) !== null) {
@@ -525,7 +547,7 @@ function jsDeleteAt(code) {
 /** The one plain file a JavaScript delete removes, or '' when the shape is wider than that. */
 function jsDeleteTarget(toolName, code) {
 	if (String(toolName ?? '').toLowerCase() !== 'run_code') return '';
-	const spans = jsLiteralSpans(code);
+	const spans = codeSpansOf(code);
 	const pattern = new RegExp(JS_DELETE.source, 'gm');
 	const heads = [];
 	let match;
@@ -931,6 +953,13 @@ export function stricterTier(left, right) {
  * @returns {{tier:'ai'|'memory'|'human', hardRisk?:{rule:string,label:string}, riskLevel:string}}
  */
 export function classify(toolName, argsText, options = {}) {
+	// A script this call is about to run, already read and scanned by the caller. It arrives as a
+	// decision, not as text: `policy.js` stays free of the file system, so `hardRisk()` remains a
+	// pure function of its arguments and every test of it stays a test of a pure function.
+	const scriptRisk = options.scriptRisk;
+	if (scriptRisk !== undefined && scriptRisk !== null) {
+		return { tier: 'human', hardRisk: { rule: scriptRisk.rule, label: scriptRisk.label, script: scriptRisk }, riskLevel: 'high' };
+	}
 	const hit = hardRisk(toolName, argsText, options);
 	if (hit !== undefined) {
 		// An exempt credential path stops deciding alone: it goes to the reviewer like any other

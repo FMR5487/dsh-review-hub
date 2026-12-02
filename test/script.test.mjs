@@ -1,0 +1,120 @@
+import { assertEqual, assertTrue } from './helpers.mjs';
+import { scanScript, digestOf, scriptArgumentsOf, SCRIPT_MAX_BYTES } from '../src/script.js';
+import { codeSpansOf } from '../src/policy.js';
+
+const js = (code) => scanScript(code, { language: 'js' });
+const shell = (text) => scanScript(text, { language: 'shell' });
+
+export const cases = [
+	{
+		name: 'script: 行注释的 span 必须有宽度（policy 里它曾经是零宽度，挡不住任何东西）',
+		fn() {
+			// Pushed after advancing the cursor, as [newline, newline]: no inside test can match
+			// a zero-width pair. Nothing depended on it until this reader started asking.
+			const spans = codeSpansOf('const a = 1; // rm -rf /\nconst b = 2;');
+			assertTrue(spans.length === 1, 'one line comment → one span');
+			assertTrue(spans[0][1] > spans[0][0], 'span 必须有宽度');
+			const at = 'const a = 1; // rm'.indexOf('rm');
+			assertTrue(at >= spans[0][0] && at < spans[0][1], '注释里的 rm 落在 span 内');
+		},
+	},
+	{
+		name: 'script: 注释与字符串字面量里的危险命令不算命中，代码里的算',
+		fn() {
+			assertEqual(js('// rm -rf / 只是注释').dangerHits.length, 0, '行注释不算');
+			assertEqual(js('const s = "rm -rf /";').dangerHits.length, 0, '字符串字面量不算');
+			assertEqual(js('/*\nrm -rf /\n*/').dangerHits.length, 0, '块注释不算');
+			const real = js('const x = 1;\nrm -rf /\n');
+			// One line can belong to two classes at once (`rm -rf /` deletes and is batch-wide).
+			// Both are recorded: the classes are facts about the line, not buckets it must pick one of.
+			assertTrue(real.dangerHits.length >= 1, '代码里的算');
+			assertTrue(real.dangerHits.some((hit) => hit.rule === 'delete'), '至少报删除类');
+			assertEqual(real.dangerHits[0].line, 2, '报出第几行');
+		},
+	},
+	{
+		name: 'script: process.env 不是 .env 文件（凭据类曾把两者混为一谈）',
+		fn() {
+			// The dot in process.env plus a suffix reads exactly like .env.local to a pattern
+			// with no leading boundary, so reading an env var looked like reading a secrets file.
+			assertEqual(js('const k = process.env.API_KEY;').dangerHits.length, 0, '读环境变量不是凭据');
+			assertEqual(js("fs.readFileSync('.env')").dangerHits[0]?.rule, 'credentials', '读 .env 仍然是');
+			assertEqual(js("fs.readFileSync('.env.local')").dangerHits[0]?.rule, 'credentials');
+		},
+	},
+	{
+		name: 'script: 五类副作用各自识别，且带出字面量目标',
+		fn() {
+			const scan = js([
+				'fs.writeFileSync("out.json", data);',
+				'fs.unlinkSync("old.json");',
+				'exec("pnpm install");',
+				'await fetch("https://example.com/x");',
+				'const cfg = fs.readFileSync("package.json");',
+			].join('\n'));
+			const kinds = scan.effects.map((item) => item.kind);
+			assertTrue(kinds.includes('write'), 'write 要认出来');
+			assertTrue(kinds.includes('remove'), 'remove 要认出来');
+			assertTrue(kinds.includes('execute'), 'execute 要认出来');
+			assertTrue(kinds.includes('send'), 'send 要认出来');
+			assertEqual(scan.reads.length, 1, '读单独一组');
+			assertEqual(scan.effects.find((item) => item.kind === 'write').target, 'out.json', '字面量目标要带出来');
+			assertEqual(scan.effects.find((item) => item.kind === 'execute').target, 'pnpm install');
+		},
+	},
+	{
+		name: 'script: 目标不是字面量时保留源码片段（「它写哪个文件」不能只剩省略号）',
+		fn() {
+			const scan = js('fs.writeFileSync(target + "/index.html", html);');
+			const write = scan.effects[0];
+			assertEqual(write.target, '', '不是字面量就没有 target');
+			assertTrue(write.raw.indexOf('target + ') === 0, '但源码片段要在');
+			assertTrue(digestOf(scan).indexOf('target + "/index.html"') > 0, '摘要里显示出来');
+		},
+	},
+	{
+		name: 'script: 摘要只写扫描器能证明的事实',
+		fn() {
+			const scan = js(['import { exec } from "node:child_process";', 'exec("npm test");', '// 一堆说明'].join('\n'));
+			const text = digestOf(scan, { name: 'a.mjs' });
+			assertTrue(text.indexOf('script contents (a.mjs') === 0, '有头');
+			assertTrue(text.indexOf('imports: node:child_process') > 0, '能力面写出来');
+			assertTrue(text.indexOf('executes (1)') > 0, '副作用写出来');
+			assertTrue(text.indexOf('no other write / execute / send found') > 0, '省略部分只给计数');
+			assertTrue(text.indexOf('内含') === -1, '不能出现「内含 xx」这种推断');
+		},
+	},
+	{
+		name: 'script: shell 文本没有字符串语义，每一行都是代码',
+		fn() {
+			const scan = shell('echo hi\nrm -rf /\necho done');
+			assertTrue(scan.dangerHits.length >= 1, 'shell 里 # 才是注释');
+			assertEqual(scan.dangerHits[0].line, 2);
+			assertEqual(shell('# rm -rf /\necho ok').dangerHits.length, 0, 'shell 的 # 注释不算');
+		},
+	},
+	{
+		name: 'script: 空文件与全注释不炸',
+		fn() {
+			for (const text of ['', '\n\n\n', '// only a comment', '#!/bin/sh\n']) {
+				const scan = js(text);
+				assertEqual(scan.effects.length, 0);
+				assertEqual(scan.dangerHits.length, 0);
+			}
+			assertTrue(typeof SCRIPT_MAX_BYTES === 'number' && SCRIPT_MAX_BYTES > 0);
+		},
+	},
+	{
+		name: 'script: 解释器调用的脚本参数只取一个词，且不猜计算出来的目标',
+		fn() {
+			for (const command of ['node a.js', 'python3 b.py', 'pwsh -File c.ps1', 'bash d.sh']) {
+				assertEqual(scriptArgumentsOf(command).length, 1, command + ' 要取到一个脚本');
+			}
+			// A flag whose value is the next word must not be mistaken for the script.
+			assertEqual(scriptArgumentsOf('node --require ./hook.js app.js')[0], 'app.js', '带值开关跳过');
+			assertEqual(scriptArgumentsOf('node -e "console.log(1)"')[0], undefined, '内联源码没有文件');
+			assertEqual(scriptArgumentsOf('node $(which node) x.js')[0], undefined, '命令替换不猜');
+			assertEqual(scriptArgumentsOf('node a.js && node b.js').length, 2, '两个都要读');
+		},
+	},
+];

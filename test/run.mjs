@@ -17,6 +17,7 @@ import * as routes from './routes.test.mjs';
 import * as review from './review.test.mjs';
 import * as pipeline from './pipeline.test.mjs';
 import * as client from './client.smoke.mjs';
+import * as script from './script.test.mjs';
 import * as p3 from './p3.test.mjs';
 
 const SUITES = [
@@ -33,6 +34,7 @@ const SUITES = [
 	['review', review],
 	['pipeline', pipeline],
 	['client', client],
+	['script', script],
 	['p3', p3],
 ];
 

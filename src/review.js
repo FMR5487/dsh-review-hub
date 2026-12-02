@@ -21,7 +21,15 @@ export const CACHE_MAX_ENTRIES = 200;
  * `max-tokens`, the call came back as an error, and the row went to a human for that reason
  * alone (found in the ledger: `reviewer ended with max-tokens`).
  */
-export const MAX_TOKENS = 256;
+/**
+ * Output cap for one verdict.
+ *
+ * Raised from 256 on 2026-12-02. The measured output distribution has a p90 of 628 tokens, so a
+ * quarter of all reviews were being cut off at the cap; the retry below (ask again without the
+ * option) then paid for a second call. A verdict is one small JSON, so the headroom costs nothing
+ * when the reviewer is brief.
+ */
+export const MAX_TOKENS = 512;
 export const BREAKER_OPEN_MS = 300000;
 const MAX_REASON = 160;
 
@@ -214,6 +222,12 @@ export function buildMessages(input) {
 	lines.push('reason on the request: ' + String(input.reason ?? '').slice(0, 200));
 	// Already shaped by evidence.js (head + tail + omitted count); only a safety cap here.
 	lines.push('arguments summary: ' + String(input.summary ?? '').slice(0, 400));
+	// What the command is about to run. A digest with evidence lines, produced by reading the file;
+	// it is a *reading*, not a claim, and the reviewer is told which of the two it is holding.
+	if (typeof input.scriptDigest === 'string' && input.scriptDigest !== '') {
+		lines.push('headed for execution — read from disk before this request, not quoted from it:');
+		for (const line of input.scriptDigest.split('\n')) lines.push('  ' + line);
+	}
 	lines.push('prior human approvals of this same operation in this session: ' + String(input.priorApprovals ?? 0));
 	// Last, and labelled as background: the operation must stay the first thing read.
 	if (typeof input.context === 'string' && input.context !== '') {

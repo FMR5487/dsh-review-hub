@@ -1,4 +1,6 @@
 import { assertEqual, assertTrue, fakeCtx, freshRoot } from './helpers.mjs';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fingerprint } from '../src/store.js';
 
 const HUMAN_WAIT_MS = 320;
@@ -331,6 +333,30 @@ export const cases = [
 			const rows = (await store.query({ session: 's1' })).entries;
 			assertEqual(rows[0].riskLevel, 'high');
 			assertEqual(rows[0].riskRule, 'delete');
+		},
+	},
+	{
+		name: '长臂管辖：命令行干净的脚本，体内是 L0 就转人工',
+		async fn() {
+			// `node danger.js` is a clean command line: L0 sees no verb and the reviewer would see no
+			// more, while the file it actually runs begins with a recursive delete.
+			const { mod, answer, store, root } = await boot('pipe-script-l0');
+			const ws = await freshRoot('pipe-script-ws');
+			writeFileSync(join(ws, 'danger.js'), 'fs.rmSync("/", { recursive: true });\n');
+			writeFileSync(join(ws, 'clean.js'), 'console.log(1);\n');
+			const events = (command) => [
+				{ type: 'tool/call', data: { callId: 'c1', name: 'ops_bash', arguments: JSON.stringify({ command, workdir: ws }) } },
+				{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+			];
+			await answer({ toolName: 'ops_bash', callId: 'c1', reason: 'run it', agent: { id: 's1', session: { events: events('node danger.js') } } }, humanNext());
+			const risky = (await store.query({ session: 's1' })).entries[0];
+			assertEqual(risky.decidedBy, 'human', '体内有 L0 就转人工');
+			assertEqual(risky.aiSkip, 'hard-risk:delete', '记成 L0');
+			assertEqual(risky.riskLevel, 'high');
+			assertEqual(risky.scriptHit.file, 'danger.js', '点名哪个文件');
+			assertTrue(Number(risky.scriptHit.line) >= 1, '点名第几行');
+			void mod;
+			void root;
 		},
 	},
 ];

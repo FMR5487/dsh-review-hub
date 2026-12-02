@@ -70,9 +70,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	threshold: 3,
 	// How long the reviewer may run before we hand the decision to the human anyway.
 	// 0 disables the handover, leaving reviewTimeoutMs as the only guard.
-	humanFirstMs: 8000,
-	// Raised from 8s: with humanFirstMs holding the handover, this is now purely the
-	// reviewer's own leash, so it can be generous without making anyone wait.
+	// 8000 → 12500 on 2026-12-02: the reviewer's p90 is 10.7 s, so at 8 s the panel and the verdict
+	// arrived together in most cases and the card visibly snapped from "reviewing" to a result.
+	// This is a comfort line, not a cost line — the human answers in 13 s at p50, so a slow reviewer
+	// was rarely wasted work (measured: 6 aborted reviews out of 185 attempts, 3.2%).
+	humanFirstMs: 12500,
+	// With the handover above holding the wait, this is purely the reviewer's own leash, so it can
+	// be generous without making anyone sit at an empty panel.
 	reviewTimeoutMs: 16000,
 	aiBudgetPerTurn: 20,
 	aiBreakerFails: 3,
@@ -160,6 +164,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	 * Off restores the old behaviour for every delete without touching the rest of L0.
 	 */
 	deleteRelaxEnabled: true,
+	/**
+	 * Whether a command that runs a script gets read before it is judged. On by default: without it
+	 * `node test.js` is a clean line whatever the file does.
+	 */
+	scriptScanEnabled: true,
 	/**
 	 * Deltas on top of the built-in AI baseline (`DEFAULT_AI_TOOLS` in policy.js):
 	 * `aiTools` adds tools, `aiToolsDeny` removes them and wins. The memory-tier tools
@@ -315,7 +324,7 @@ export const SESSION_FIELDS = Object.freeze([
 	'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
 	'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
 	'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
-	'rulesEnabled', 'deleteRelaxEnabled',
+	'rulesEnabled', 'deleteRelaxEnabled', 'scriptScanEnabled',
 ]);
 
 export function clampSettings(patch, base = DEFAULT_SETTINGS) {
@@ -361,7 +370,7 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	const langOk = (value) => value === '' || (typeof value === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/.test(value));
 	if (langOk(patch.reviewerLocale)) next.reviewerLocale = patch.reviewerLocale;
 	if (langOk(patch.panelLocale)) next.panelLocale = patch.panelLocale;
-	for (const key of ['rulesEnabled', 'deleteRelaxEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
+	for (const key of ['rulesEnabled', 'deleteRelaxEnabled', 'scriptScanEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
 		if (typeof patch[key] === 'boolean') next[key] = patch[key];
 	}
 	for (const [key, bounds] of Object.entries(BOUNDS)) {

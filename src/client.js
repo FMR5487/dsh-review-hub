@@ -311,6 +311,8 @@ window.__ModuleLoader__.load({
       'config.modelLocalPinned': '本会话使用独立设置（点这里查看）',
       'config.modelLocalNote': '开启后，下面的 AI 审批、自动放行、规则引擎三组设置只对这一条会话生效，其他会话不受影响。\n关闭时本会话回到全局设置；会话里的那份副本会被丢弃。',
       'setting.secAi': 'AI 审批',
+      'setting.scriptScan': '读一遍要运行的脚本',
+      'setting.scriptScanNote': '默认开启。`node test.js` 这样的命令，命令行本身是干净的——脚本里写着什么，L0 和评审都看不见。开启后会在判定前把脚本读一遍：\n· 脚本里有 L0 认识的东西（删目录、丢改动、碰凭据、远程执行）→ 直接转人工，不送 AI、不花钱；\n· 没有 → 给评审一份「摘要 + 证据行」：引了什么能力、写/删/执行/外发到了哪里、读了什么，并注明有多少行没引用。\n只读本机、只读 64KB 以内、二进制与凭据路径一律不读；读不到会在台账里写明，不当成「没问题」。',
       'setting.deleteRelax': '删除放宽：单个具名文件',
       'setting.deleteRelaxNote': '默认开启。只放宽这一种形状：删除一个具名文件——不带递归、不带通配、不是目录、不跳上级、一行只删一次；其余删除照旧直接转人工。\n放宽的是「谁来看这条」，不是「能不能自动放行」：风险仍是高，记忆和文件级自动放行都不适用，所以这类删除永远不会被学成免审；最后交给 AI 还是交给你，仍由这个工具的档位决定。\n关掉它 = 每一处删除都直接问你，包括自己刚建好又要删掉的探针脚本。',
       'setting.tokens': '一条审批约需 {min}~{max} Token（估算，随下面开关变化）',
@@ -697,6 +699,8 @@ window.__ModuleLoader__.load({
       'config.modelLocalPinned': 'This session keeps its own settings (click to view)',
       'config.modelLocalNote': 'While on, the three groups below — AI review, auto-pass and the rule engine — apply to this session only.\nTurning it off returns the session to the global settings and drops its own copy.',
       'setting.secAi': 'AI review',
+      'setting.scriptScan': 'Read the script before running it',
+      'setting.scriptScanNote': 'On by default. `node test.js` is a clean command line — whatever the file does is invisible to both L0 and the reviewer. Turning this on reads that file before the decision:\n· the script contains something L0 names (deleting a directory, discarding work, credentials, remote execution) → straight to a human, no model, no cost;\n· otherwise → the reviewer gets a digest with evidence: what was imported, where it writes / removes / executes / sends, what it reads, and how many lines were not quoted.\nLocal reads only, 64 KB at most; binaries and credential paths are never read, and a failed read is recorded instead of being treated as "nothing to see".',
       'setting.deleteRelax': 'Delete relaxation: one named file',
       'setting.deleteRelaxNote': 'On by default. Only this one shape is relaxed: removing one named file — no recursive flag, no wildcard, not a directory, no `..`, and one deletion per line; every other deletion still comes straight to you.\nIt changes who looks at this row, not whether it can auto-pass: the risk stays high, and memory and file auto-pass never apply, so such a delete can never be learned into a silent pass; whether it reaches the reviewer or you still follows the tool tier.\nTurn it off to be asked about every deletion, including the probe script you just created and are about to remove.',
       'setting.tokens': 'One review costs about {min}~{max} tokens (estimate; follows the switches below)',
@@ -4645,7 +4649,7 @@ window.__ModuleLoader__.load({
         'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
         'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
         'memoryEnabled', 'threshold', 'fpIgnoreJustification', 'fileFingerprint',
-        'rulesEnabled', 'deleteRelaxEnabled',
+        'rulesEnabled', 'deleteRelaxEnabled', 'scriptScanEnabled',
       ];
 
       const writeScoped = async function (patch) {
@@ -4926,6 +4930,7 @@ window.__ModuleLoader__.load({
         // Last in this group on purpose: it narrows L0 (the only layer that can be narrowed), so
         // it belongs at the end of "what the reviewer is allowed to see", not in the middle of
         // the AI switches. It governs a deletion, not a review.
+        row('script-scan', t('setting.scriptScan'), t('setting.scriptScanNote'), config.scriptScanEnabled !== false, flip('scriptScanEnabled')),
         row('delete-relax', t('setting.deleteRelax'), t('setting.deleteRelaxNote'), config.deleteRelaxEnabled !== false, flip('deleteRelaxEnabled')),
         ]),
         group('memory', t('setting.secMemory'), [

@@ -15,12 +15,13 @@
  */
 import { randomUUID } from 'node:crypto';
 import { appendFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute } from './store.js';
 import { diffStatsFor } from './routes.js';
-import { classify, DEFAULT_TOOLS_POLICY, isUnjudgedTool, toolsPolicyOf } from './policy.js';
+import { classify, DEFAULT_TOOLS_POLICY, isSecretLike, isUnjudgedTool, toolsPolicyOf } from './policy.js';
+import { SCRIPT_MAX_BYTES, digestOf, languageOf, scanScript, scriptArgumentsOf } from './script.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES, builtinRules } from './builtinRules.js';
 import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
@@ -298,6 +299,83 @@ export function settingForSession(settings, sessionId, field, localField) {
 	return (settings === null || settings === undefined ? undefined : settings[field]) === true;
 }
 
+/**
+ * The scripts this approval is about to run, read once, before anyone is asked.
+ *
+ * `node test.js` reaches L0 as a clean command line, so L0 passes it and the reviewer is handed
+ * the same clean line. Whatever `test.js` does is invisible to both. Reading it here is the only
+ * place that can change: the approval seam has the arguments, and the file still exists.
+ *
+ * Synchronous on purpose. `classify()` is a pure function on the approval hot path, called before
+ * any promise is created; making this async would move L0 behind an await and let the reviewer
+ * start first. Measured cost: about 1 ms for stat + read + scan at the 64 KB cap.
+ */
+function scriptsFor(toolName, argsText, cwd) {
+	const found = scriptPathsOf(argsText, cwd);
+	if (found.length === 0) return [];
+	return found.slice(0, 3).map(readOneScript);
+}
+
+/** The files this call will execute, as paths we can actually open. */
+function scriptPathsOf(argsText, cwd) {
+	const text = typeof argsText === 'string' ? argsText : '';
+	if (text === '') return [];
+	let payload = null;
+	try {
+		payload = JSON.parse(text);
+	} catch {
+		return [];
+	}
+	if (payload === null || typeof payload !== 'object') return [];
+	// `run_code` carries its code inline, so there is no file to open: the code *is* the script,
+	// and L0 already reads it (that is what the JavaScript delete class is for).
+	const shell = typeof payload.command === 'string' ? payload.command : '';
+	if (shell === '') return [];
+	const base = typeof cwd === 'string' ? cwd : '';
+	const out = [];
+	for (const raw of scriptArgumentsOf(shell)) {
+		const absolute = absoluteScriptPath(raw, base);
+		if (absolute === '') continue;
+		if (out.some((item) => item.absolute === absolute)) continue;
+		out.push({ path: raw, absolute });
+	}
+	return out;
+}
+
+/** Absolute path for a script argument, or '' when it cannot be resolved. */
+function absoluteScriptPath(path, cwd) {
+	const raw = String(path).replace(/^["']|["']$/g, '');
+	if (raw === '') return '';
+	if (raw.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(raw)) return raw;
+	if (cwd === '') return '';
+	try {
+		return join(cwd, raw);
+	} catch {
+		return '';
+	}
+}
+
+/** Read one script within every limit, and say why when it cannot be read. */
+function readOneScript(entry) {
+	const name = entry.path.split(/[\\/]/).pop() || entry.path;
+	const base = { path: entry.absolute, name };
+	// A credential path is never read: its contents must not enter a regex, a prompt or a row.
+	if (isSecretLike(entry.absolute) === true) return { ...base, unread: 'secret-path' };
+	try {
+		const info = statSync(entry.absolute);
+		if (info.isFile() !== true) return { ...base, unread: 'not-a-file' };
+		if (info.size > SCRIPT_MAX_BYTES) return { ...base, unread: 'too-large', bytes: info.size };
+		const buffer = readFileSync(entry.absolute);
+		// A binary file turns the scanner into a noise generator and the reviewer into a reader of
+		// garbage. NUL is the cheap standard test, and it fails toward "nothing was read".
+		if (buffer.includes(0) === true) return { ...base, unread: 'binary', bytes: info.size };
+		return { ...base, script: buffer.toString('utf8'), bytes: info.size };
+	} catch (error) {
+		const code = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'error';
+		return { ...base, unread: code === 'ENOENT' ? 'missing' : code };
+	}
+}
+
 /** The pending map is what the composer hint polls; it must not outlive a request. */
 function pendingRow(request, id, started, extra) {
 	const row = {
@@ -476,6 +554,7 @@ async function maybeReview(input) {
 		context: input.ctx?.text,
 		ctxRedactions: input.ctx?.redactions,
 		env: input.env,
+		scriptDigest: input.scriptDigest,
 		priorApprovals: prior,
 		// The verdict cache is shared across sessions on purpose (the same operation
 		// in a new session is still the same operation); memory counts stay
@@ -612,7 +691,26 @@ async function answerer(request, next) {
 	const fileMode = settings?.fileFingerprint === true && filePath !== '';
 	const fp = fpInfo === undefined ? undefined : (fileMode === true ? fileFingerprintOf(toolName, filePath) : fpInfo.fp);
 	const agentKind = classifyAgent(request?.agent);
-	const { tier: baseTier, hardRisk, coarse, hardRiskExempt, deleteRelaxed } = classify(toolName, argsText, { toolsPolicy: toolsPolicyOf(settings), credentialExempt: settings?.credentialExemptPaths, deleteRelax: settings?.deleteRelaxEnabled !== false });
+	// Read what this call is about to run *before* deciding, so a script whose contents are a hard
+	// risk is L0 rather than a clean command line handed to the reviewer. One read, used by both
+	// layers below: L0 takes the danger hits, the reviewer gets the digest.
+	const scripts = settings?.scriptScanEnabled === false
+		? []
+		: scriptsFor(toolName, argsText, workspaceOfSession(sessionId) || workingDirectoryOf(events));
+	const scriptHits = [];
+	const scriptDigests = [];
+	for (const item of scripts) {
+		if (typeof item.script !== 'string') {
+			// Not reading is not the same as reading nothing dangerous. The name travels with the row.
+			if (typeof item.unread === 'string') scriptHits.push({ rule: 'unreadable', label: '脚本读不到', file: item.name, why: item.unread });
+			continue;
+		}
+		const scan = scanScript(item.script, { language: languageOf(item.name) });
+		for (const hit of scan.dangerHits) scriptHits.push({ ...hit, file: item.name });
+		if (scan.dangerHits.length === 0) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes }));
+	}
+	const scriptRisk = scriptHits.length === 0 ? undefined : (scriptHits.find((hit) => hit.rule !== 'unreadable') ?? scriptHits[0]);
+	const { tier: baseTier, hardRisk, coarse, hardRiskExempt, deleteRelaxed } = classify(toolName, argsText, { toolsPolicy: toolsPolicyOf(settings), credentialExempt: settings?.credentialExemptPaths, deleteRelax: settings?.deleteRelaxEnabled !== false, scriptRisk });
 	// Two deterministic blockers, two names: L0 hard risk and L1 coarse keys.
 	// Either one means "no AI, no memory, no file switch — a human decides".
 	// `coarse` (the D layer) only blocks the reviewer: it is a shape we cannot judge, not a
@@ -646,7 +744,13 @@ async function answerer(request, next) {
 	// Why the reviewer was never asked, when it never was. Without this the ledger only shows
 	// an absent aiSource, which reads as "something went wrong" when it is a designed skip.
 	if (tier !== 'ai') {
-		if (hardRisk !== undefined) row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
+		// A script whose contents tripped L0 says so, with the file and the line: "this command was
+		// bounced" is useless without "because the file it runs deletes a directory".
+		if (hardRisk !== undefined && hardRisk.script !== undefined) {
+			const hit = hardRisk.script;
+			row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
+			row.scriptHit = { file: hit.file, line: hit.line, rule: hit.rule, text: hit.text, why: hit.why };
+		} else if (hardRisk !== undefined) row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
 		else if (coarse !== undefined) row.aiSkip = 'coarse-key:' + String(coarse.rule || 'unknown');
 		else if (baseTier !== 'ai') row.aiSkip = 'tier:' + String(baseTier || 'human');
 		else row.aiSkip = 'policy:' + String(agentKind || 'unknown');
@@ -747,7 +851,7 @@ async function answerer(request, next) {
 				const cwd = workingDirectoryOf(events);
 				envGiven = cwd === '' ? '' : environmentOf(events, { root: cwd, isGit: isGitDir(cwd), argsText });
 			}
-			const review = maybeReview({ store, sessionId, toolName, agentKind, tier, tierName: tier, settings, request, evidence, fp, reason: escalation.operation, reqMode: escalation.mode, brief: settingForSession(settings, sessionId, 'aiToolBrief', 'aiToolBriefLocal') === true ? toolBriefFor(toolName) : undefined, env: envGiven, ctx: ctxGiven, signal: reviewControl.signal });
+			const review = maybeReview({ store, sessionId, toolName, agentKind, tier, tierName: tier, settings, request, evidence, fp, reason: escalation.operation, reqMode: escalation.mode, brief: settingForSession(settings, sessionId, 'aiToolBrief', 'aiToolBriefLocal') === true ? toolBriefFor(toolName) : undefined, env: envGiven, ctx: ctxGiven, scriptDigest: scriptDigests.join('\n'), signal: reviewControl.signal });
 			let verdict;
 			let humanOutcome;
 			let handedOver = false;
@@ -922,6 +1026,7 @@ async function answerer(request, next) {
 	// before it finishes. `finished` is assembled separately and used to DROP them: the ledger
 	// showed `decidedBy: rule` with an empty `ruleRef`, so the audit trail could not name the
 	// rule that allowed the call.
+	if (row.scriptHit !== undefined) finished.scriptHit = row.scriptHit;
 	if (row.ruleRef !== undefined) finished.ruleRef = row.ruleRef;
 	if (row.ruleAction !== undefined) finished.ruleAction = row.ruleAction;
 	if (row.reason !== undefined) finished.reason = row.reason;

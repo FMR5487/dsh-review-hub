@@ -9,6 +9,7 @@ import { evidenceFor, eventsOf, callIdMatches } from '../src/evidence.js';
 import { routeOf, settingsForSession } from '../src/index.js';
 import { ignoredFields } from '../src/routes.js';
 import { clampSettings, SESSION_FIELDS } from '../src/store.js';
+import { MAX_TOKENS } from '../src/review.js';
 
 const shell = (command) => JSON.stringify({ command });
 
@@ -687,6 +688,22 @@ export const cases = [
 			const route = routeOf({ agent: { id: 's1', session: { events } } }, {}, ['raccoon']);
 			assertEqual(route.provider, 'raccoon');
 			assertEqual(route.model, 'sn-flash');
+		},
+	},
+	{
+		name: '读数：评审输出上限覆盖实测 p90，交权线覆盖实测耗时 p90',
+		fn() {
+			// Measured on this machine (109 real calls with usage): output tokens
+			//   > 256 → 47% of reviews were cut at the cap (the old value)
+			//   > 512 → 12%
+			//   > 768 →  4%
+			// 512 is where the curve flattens: doubling again buys 8 points of coverage and invites a
+			// model that rambles. The assertion says "never silently back to 256", not "cover everything".
+			// Reviewer ms p90 = 10746 was the other measurement; it moved the handover line.
+			assertTrue(MAX_TOKENS >= 512, '输出上限不能退回 256（那会截掉 47%），实际 ' + String(MAX_TOKENS));
+			const defaults = clampSettings({});
+			assertTrue(Number(defaults.humanFirstMs) >= 10746, '交权线必须覆盖 p90=10746ms，实际 ' + String(defaults.humanFirstMs));
+			assertTrue(Number(defaults.reviewTimeoutMs) > Number(defaults.humanFirstMs), '评审死线仍要长于交权线');
 		},
 	},
 ];

@@ -235,6 +235,11 @@ export const cases = [
 				assertTrue(zh['setting.deleteRelaxNote'] !== undefined && en['setting.deleteRelaxNote'] !== undefined);
 				const drawer = JSON.stringify(mod.__test.settingsPanel({ locale: 'dsh-review-hub' }));
 				assertTrue(drawer.includes('delete-relax'), '设置页必须能画出这个开关');
+			// 长臂管辖的开关：与删除放宽同组、同在 AI 审批组末尾、中英齐全。
+			assertTrue(zh['setting.scriptScan'] !== undefined && en['setting.scriptScan'] !== undefined, '脚本扫描必须有中英文案');
+			assertTrue(zh['setting.scriptScanNote'] !== undefined && en['setting.scriptScanNote'] !== undefined);
+			const drawer2 = JSON.stringify(mod.__test.settingsPanel({ locale: 'dsh-review-hub' }));
+			assertTrue(drawer2.includes('script-scan'), '设置页必须能画出这个开关');
 				const rulesAt = drawer.indexOf('setting.secRules');
 				const relaxAt = drawer.indexOf('delete-relax');
 				assertTrue(relaxAt > 0 && (rulesAt < 0 || relaxAt < rulesAt), '删除放宽在规则引擎之前（属于 AI 审批组）');
