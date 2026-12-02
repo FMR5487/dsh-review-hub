@@ -571,13 +571,31 @@ export const cases = [
 			assertEqual(bag.foldedOf({ argsText: '{"action":"x","command":"git status"}' }), null, '有真命令就照旧拆包');
 			assertEqual(bag.foldedOf({ argsText: '{"file_path":"D:/x/a.md","content":"body"}' }), null, '文件行不受影响');
 			assertEqual(bag.foldedOf({ argsText: 'not json' }), null);
+			// L0 标记的判据是「从没送过评审，因为 L0」，不是「风险高」：放宽的删除风险也是高，
+			// 但评审真的看过它。只看 riskLevel 会让同一行同时印出「AI 打回」和「命中L0」。
+			const l0Row = { decidedBy: 'human', outcome: 'allowed-once', riskLevel: 'high', riskRule: 'delete', aiSkip: 'hard-risk:delete' };
+			assertEqual(bag.chipOf(l0Row, (k) => k).pre, '命中L0', '真 L0 要标');
+			const relaxedRow = { decidedBy: 'human', outcome: 'allowed-once', riskLevel: 'high', deleteRelaxed: 'scratch', aiSource: 'ai', aiRisk: 'high', aiReason: 'x' };
+			assertEqual(bag.chipOf(relaxedRow, (k) => k).pre, 'chip.aiRejected', '放宽的删除只能说 AI 打回，不该说命中L0');
+			// 没有 aiSkip 的老行：高 + 没有评审证据 + 不是放宽删除 = L0
+			const olderRow = { decidedBy: 'human', outcome: 'allowed-once', riskLevel: 'high', riskRule: 'delete' };
+			assertEqual(bag.chipOf(olderRow, (k) => k).pre, '命中L0', '老行仍按高+无评审标 L0');
+			const olderRelaxed = { decidedBy: 'human', outcome: 'allowed-once', riskLevel: 'high', deleteRelaxed: 'single' };
+			assertEqual(bag.chipOf(olderRelaxed, (k) => k).pre, '', '老放宽行不标 L0');
 			// 没有命令也没有路径的调用：正文只给首行 + 行数，认不出的参数降级成 key: value
 			const tp = function (k, p) { return p === undefined ? k : k + '|' + String(p.text) + '|' + String(p.n); };
 			const codeArgs = JSON.stringify({ code: 'const fs = await import("node:fs");\nconst link = "C:/x";' });
-			assertEqual(bag.valueOf({ argsText: codeArgs }, tp), 'row.bodyLine|const fs = await import("node:fs");|2', 'run_code 只给首行 + 行数');
-
-			assertEqual(bag.timelineTextOf(tp, { toolName: 'run_code', argsText: codeArgs }), 'row.bodyLine|const fs = await import("node:fs");|2', '时间线不再铺转义过的 JSON');
-			assertEqual(bag.valueOf({ argsText: '{"content":"line1\\nline2\\nline3"}' }, tp), 'row.bodyLine|line1|3');
+			// A body is shown as itself now: the script is the call, and the row's own fold already
+			// answers "too long". Summarising it here meant the one thing being approved was the one
+			// thing you could not read.
+			assertEqual(bag.valueOf({ argsText: codeArgs }, tp), 'const fs = await import("node:fs");\nconst link = "C:/x";', 'run_code 直接给正文');
+			assertEqual(bag.timelineTextOf(tp, { toolName: 'run_code', argsText: codeArgs }), 'const fs = await import("node:fs");\nconst link = "C:/x";', '时间线铺正文，不铺转义过的 JSON');
+			assertEqual(bag.valueOf({ argsText: '{"content":"line1\\nline2\\nline3"}' }, tp), 'line1\nline2\nline3', '正文原样，不折成首行+行数');
+			// A body shown in full must also say when it is NOT full: the ledger stores 4000
+			// characters, and a cut that reads as complete is the worst kind.
+			const cut = JSON.stringify({ code: 'const a = 1;\nconst b = 2;' }).slice(0, 20);
+			assertTrue(bag.valueOf({ argsText: cut, argsTextTruncated: true }, tp).endsWith('row.bodyCut'), '截断要说出来');
+			assertEqual(bag.valueOf({ argsText: 'not json' }, tp), 'not json', '没标截断就照旧原样');
 			assertEqual(bag.valueOf({ argsText: '{"query":"needle"}' }, tp), 'needle', '短标识符直接显示');
 			// 长命令折叠：三行以内不折，超过就折；单行超长也要折（它换行后同样占据多行视图）
 			// 阈值是设置（默认 10 行），不是写死的 3：判据只看换行数，字符数不再参与——
@@ -630,12 +648,13 @@ export const cases = [
 			assertEqual(bag.adoptAnchor(null).width, 1000, '量不到时保留上一次');
 			assertEqual(bag.adoptAnchor(undefined).width, 1000, '未定义同样保留');
 			assertEqual(bag.adoptAnchor({ left: 300, width: 700, top: 76 }).width, 700, '真变了就换');
-			// A body that opens with a blank line or a brace used to reduce to an empty first line:
-			// the timeline read `· 19 行` and looked like a rule that hides the code (2026-11-26).
-			const blankFirst = JSON.stringify({ code: "\n\nconst x = 1;\nconst y = 2;" });
-			assertEqual(bag.valueOf({ argsText: blankFirst }, tp), 'row.bodyLine|const x = 1;|4', '首行空时取第一条非空行');
+			// A body is printed as itself, minus the blank rows it happens to start or end with:
+			// `pre-wrap` would otherwise open the row with two empty lines. Interior blanks stay —
+			// they are part of the code.
+			const blankFirst = JSON.stringify({ code: "\n\nconst x = 1;\n\nconst y = 2;\n\n" });
+			assertEqual(bag.valueOf({ argsText: blankFirst }, tp), 'const x = 1;\n\nconst y = 2;', '去掉首尾空行，保留中间');
 			const braceFirst = JSON.stringify({ code: "{\n  return 1;\n}" });
-			assertEqual(bag.valueOf({ argsText: braceFirst }, tp), 'row.bodyLine|return 1;|3', '纯花括号不算内容');
+			assertEqual(bag.valueOf({ argsText: braceFirst }, tp), '{\n  return 1;\n}', '花括号是代码的一部分，不剥');
 		// A card's lifetime is a field on the card, not a timer armed next to it: the ring and the
 		// removal then read the same deadline, and a throttled timer can no longer leave a drained
 		// ring over a card that is still on screen (2026-11-26).

@@ -207,6 +207,7 @@ window.__ModuleLoader__.load({
       'row.risk': '风险',
       'row.exempt': '命中豁免',
       'row.exemptNote': '这条调用命中了凭据类硬风险，但路径在你的豁免表里，所以交给 AI 判；风险等级按 AI 的判断记',
+      'row.bodyCut': '……（台账只存了前 4000 个字符，后面的没有记录下来）',
       'row.deleteNote': '这是一条删除，只因为删的是「一个具名文件、不带递归和通配」才没有直接转人工（能不能交给 AI 还取决于这个工具的档位）；记忆和文件级自动放行都不适用',
       'row.deleteScratch': '删除（本行自建）',
       'row.deleteSingle': '删除（单个文件）',
@@ -359,7 +360,6 @@ window.__ModuleLoader__.load({
       'preview.aiOn': '已加入（再点移出）',
       'preview.aiNote': '本机没有陌生工具会申请审批，只能在这里看',
       'preview.fakeHintSub': '记忆通过 · 已记忆 19 条',
-      'row.bodyLine': '{text} · {n} 行',
       'row.aiSkipLabel': '未送 AI：',
       'row.aiFailedLabel': 'AI 没给出判决：',
       'row.aiUnparsed': '模型回的不是判决（既不是 allow 也不是 ask），这一行按「问人」处理',
@@ -593,6 +593,7 @@ window.__ModuleLoader__.load({
       'row.risk': 'risk',
       'row.exempt': 'exempt',
       'row.exemptNote': 'This call hit a credential hard-risk rule, but the path is on your exempt list, so the reviewer judged it; the risk level is the reviewer\'s own',
+      'row.bodyCut': '… (the ledger kept the first 4000 characters only; the rest was never recorded)',
       'row.deleteNote': 'This is a deletion: it was not handed straight to you only because it removes one named file with no recursive flag and no wildcard. Whether the reviewer sees it still depends on the tool tier; memory and file auto-pass never apply',
       'row.deleteScratch': 'delete (created in this line)',
       'row.deleteSingle': 'delete (single file)',
@@ -745,7 +746,6 @@ window.__ModuleLoader__.load({
       'preview.aiOn': 'already listed (click to remove)',
       'preview.aiNote': 'no unknown tool ever asks for approval here, so this is the only place to see it',
       'preview.fakeHintSub': 'memory passed · 19 memorized',
-      'row.bodyLine': '{text} · {n} lines',
       'row.aiSkipLabel': 'not reviewed:',
       'row.aiFailedLabel': 'AI gave no verdict:',
       'row.aiUnparsed': 'the model replied with something that is not a verdict (neither allow nor ask); this row was treated as a question for a human',
@@ -1396,7 +1396,16 @@ window.__ModuleLoader__.load({
       if (by === 'human') {
       // A hard-risk row never reached the reviewer. The L0 marker rides in `pre`, which the
       // chip renders bold — so the reason stands out without turning the whole label loud.
-      const l0 = typeof entry.riskLevel === 'string' && entry.riskLevel === 'high';
+      //
+      // The test is "never reached the reviewer because of L0", not "risk is high": a relaxed
+      // delete also reports high (the caller was told high), and the reviewer *did* look at it.
+      // Reading riskLevel alone printed "AI 打回 · 命中L0" on the same row — a reviewer that
+      // handed it back and a layer that never asked it, at once (2026-12-02).
+      const skippedByL0 = typeof entry.aiSkip === 'string' && entry.aiSkip.indexOf('hard-risk:') === 0;
+      // Rows from before `aiSkip` existed carry no marker: for those, "high and no reviewer"
+      // is the only evidence available, and a relaxed delete is excluded because it has one.
+      const olderL0 = entry.riskLevel === 'high' && entry.aiSource === undefined && entry.deleteRelaxed === undefined;
+      const l0 = skippedByL0 === true || olderL0 === true;
       const label = denied === true ? t('chip.humanDeny') : t('chip.human');
       // `pre` arrives undefined for most human rows: string-concatenating it printed a literal
       // "undefined" in front of the chip. Normalise first, then decorate.
@@ -1813,7 +1822,10 @@ window.__ModuleLoader__.load({
       }
       const folded = foldedOf(entry);
       if (folded !== null) return tool + ' · ' + folded;
-      const value = valueOf(entry, t);
+      // A card headline is one line, so a body collapses back to its first substantive line here:
+      // the timeline shows the whole script, the card is a notification about it.
+      const raw = valueOf(entry, t);
+      const value = raw.indexOf('\n') >= 0 ? firstLineOf(raw) : raw;
       return tool + ' · ' + String(value !== '' ? value : (entry.argsSummary || reasonOf(entry) || '')).slice(0, 160);
     }
 
@@ -1993,6 +2005,23 @@ window.__ModuleLoader__.load({
      * `-webkit-line-clamp:3`, so an element at exactly three rows reports equal values.
      */
 
+    /**
+     * A body without the blank rows it happens to start and end with.
+     *
+     * Kept because the panel renders `white-space: pre-wrap`: a script written as
+     * `"\n\nconst x = 1;\n…"` would otherwise open with two empty rows, and the first thing a
+     * human sees on an approval is nothing. Interior blank lines are untouched — they are part
+     * of the code.
+     */
+    function trimBlankEdges(text) {
+      const lines = String(text).split('\n');
+      let from = 0;
+      let to = lines.length;
+      while (from < to && lines[from].trim() === '') from += 1;
+      while (to > from && lines[to - 1].trim() === '') to -= 1;
+      return lines.slice(from, to).join('\n');
+    }
+
     function firstLineOf(text) {
       const lines = String(text).split('\n');
       for (const line of lines) {
@@ -2006,19 +2035,26 @@ window.__ModuleLoader__.load({
     function valueOf(entry, t) {
       const raw = typeof entry.argsText === 'string' ? entry.argsText : '';
       const payload = argsOf(entry);
-      if (payload === null) return raw;
+      // A row whose arguments were cut mid-string no longer parses, so all that is left is the
+      // slice. Printing it alone presents half a program as a whole one — now that a body is shown
+      // in full, that is the difference between "this is the code" and "this is where the code
+      // stops" (2026-12-02).
+      if (payload === null) {
+        if (entry !== null && entry !== undefined && entry.argsTextTruncated === true) return raw + '\n' + t('row.bodyCut');
+        return raw;
+      }
       // command / path / target: the literal a human pastes, unchanged.
       const literal = commandOf(entry);
       if (literal !== raw) return literal;
-      // Bodies: the first *substantive* line is the only part that tells you what the call
-      // does. It used to be literally the first line, and a `run_code` body almost always
-      // starts with a blank or an import block, so the timeline read `· 19 行` with nothing
-      // in front of it and looked like a rule that hides the code (2026-11-26).
+      // Bodies are shown as themselves. They used to collapse to "first line · N lines", which
+      // made a run_code row unreadable: the script *is* the call, so summarising it meant the one
+      // thing a human approves was the one thing they could not see. The row's own fold (settings
+      // → fold threshold, default 10 rows) already answers "too long", and it does so for every
+      // kind of argument — so a body needs no second, different-sized rule of its own (2026-12-02).
       for (const key of BODY_KEYS) {
         const value = payload[key];
         if (typeof value !== 'string' || value.trim() === '') continue;
-        const first = firstLineOf(value);
-        return t('row.bodyLine', { n: lineCountOf(value), text: first.length > 80 ? first.slice(0, 80) + '…' : first });
+        return trimBlankEdges(value);
       }
       // Short identifiers worth showing on their own.
       for (const key of ['query', 'pattern', 'url', 'selector', 'ref', 'name', 'id']) {

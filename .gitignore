@@ -3,8 +3,9 @@ node_modules/
 dist/
 *.log
 
-# local scratch (never part of the repo)
-.tmp/
+# local scratch (never part of the repo). The numbered variants are here because a `.tmp2/`
+# once got committed by accident while another `.tmp/` was in use — one glob, not one path.
+.tmp*/
 .install/
 # internal working notes — kept on this machine only
 docs/

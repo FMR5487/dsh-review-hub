@@ -1,9 +1,0 @@
-test: pin the delete-relax switch into the settings panel too
-
-The unit test proves the option is honoured; this one proves the row exists,
-carries both languages, and lives in the AI group rather than under the rule
-engine — the place is the decision, not an accident of where the block was
-pasted.
-
-Verified by breaking it: pointing the assertion at a key that does not exist
-turns the suite red (177/1), and restoring it goes back to 178/0.
