@@ -370,3 +370,33 @@ export function languageOf(name) {
 	return /\.[cm]?[jt]sx?$/i.test(String(name)) ? 'js' : 'shell';
 }
 
+
+/**
+ * The scripts a command line would run, each with the directory it would run in.
+ *
+ * `cd X && node build.js` runs build.js *in X*, so resolving it against the session's own working
+ * directory reads a different file — or no file, which then got reported as an unreadable script
+ * and treated as L0 (found in the wild 2026-12-03, on a real approval for a build script).
+ *
+ * Only `cd` is tracked. Anything cleverer (`pushd`, a subshell, a variable) would be guessing, and
+ * the guessing would happen on the path that decides whether a file is read at all.
+ */
+export function scriptsInCommand(command, base) {
+	const text = String(command === undefined || command === null ? '' : command);
+	const start = typeof base === 'string' ? base : '';
+	let dir = start;
+	const out = [];
+	// Statements in order: a `cd` only affects what comes after it.
+	for (const piece of text.split(/&&|\|\||[;\n]/)) {
+		const statement = piece.trim();
+		if (statement === '') continue;
+		const cd = /^cd\s+(.+)$/.exec(statement);
+		if (cd !== null) {
+			const target = cd[1].trim().replace(/^["']|["']$/g, '');
+			if (target !== '' && target.startsWith('$') === false && target.startsWith('`') === false) dir = target;
+			continue;
+		}
+		for (const name of scriptArgumentsOf(statement)) out.push({ name, dir });
+	}
+	return out;
+}

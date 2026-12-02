@@ -33,7 +33,14 @@ window.__ModuleLoader__.load({
       'dock.pendingDanger': '命中 L0 硬风险（{rule}）：不送 AI、不计记忆，直接交给你',
       // Says WHERE it hit. The command line is clean by design in this case, so without the file
       // and the line the human is looking at "node build.js" and a red label, with nothing to act on.
-      'dock.pendingScriptRisk': '脚本 {file} 第 {line} 行命中 L0（{rule}）：不送 AI，直接交给你',
+      'dock.pendingScriptRisk': '脚本 {file} 第 {line} 行：{rule}，不送 AI',
+      'dock.pendingScriptUnread': '脚本 {file} 没读到（{why}）：不送 AI，先给你看',
+      'why.missing': '文件不存在',
+      'why.tooLarge': '超过 64 KB',
+      'why.binary': '不是文本文件',
+      'why.notAFile': '不是普通文件',
+      'why.secretPath': '凭据路径，不读',
+      'why.unknown': '读取失败',
       'dock.dismiss': '关闭',
       'bar.strip': '共 {total} 条 · 放行 {allow} · 拒绝 {deny} · 取消 {cancelled} · 不可用 {unavailable}',
       'bar.total': '共 {n} 条',
@@ -315,7 +322,7 @@ window.__ModuleLoader__.load({
       'config.modelLocalNote': '开启后，下面的 AI 审批、自动放行、规则引擎三组设置只对这一条会话生效，其他会话不受影响。\n关闭时本会话回到全局设置；会话里的那份副本会被丢弃。',
       'setting.secAi': 'AI 审批',
       'setting.scriptDigest': '把脚本摘要一起送给 AI',
-      'setting.scriptDigestNote': '默认开启，每次评审约多 80–140 token。\n开启后，命令要运行的脚本会被读一遍，把「引了什么能力、写/删/执行/外发到了哪里、读了什么」连同证据行一起送给评审；脚本再调用脚本时只读一层，并写明「还会运行 xx，未读」。\n**关掉它不影响 L0**：脚本照样会被读，里面有删目录、丢改动、碰凭据、远程执行时仍然直接转人工、不送 AI。它决定的只是「AI 能看多细」。\n只读 64KB 以内、二进制与凭据路径一律不读；读不到会在台账里写明，不当成「没问题」。',
+      'setting.scriptDigestNote': '默认开启，每次评审约多 80–140 token。\n开启后，命令要运行的脚本会被读一遍，把「引了什么能力、写/删/执行/外发到了哪里、读了什么」连同证据行一起送给评审；脚本再调用脚本时只读一层，并写明「还会运行 xx，未读」。\n只读 64KB 以内、二进制与凭据路径一律不读；读不到会在台账里写明，不当成「没问题」。',
       'setting.deleteRelax': '删除放宽：单个具名文件',
       'setting.deleteRelaxNote': '默认开启。只放宽这一种形状：删除一个具名文件——不带递归、不带通配、不是目录、不跳上级、一行只删一次；其余删除照旧直接转人工。\n放宽的是「谁来看这条」，不是「能不能自动放行」：风险仍是高，记忆和文件级自动放行都不适用，所以这类删除永远不会被学成免审；最后交给 AI 还是交给你，仍由这个工具的档位决定。\n关掉它 = 每一处删除都直接问你，包括自己刚建好又要删掉的探针脚本。',
       'setting.tokens': '一条审批约需 {min}~{max} Token（估算，随下面开关变化）',
@@ -422,7 +429,14 @@ window.__ModuleLoader__.load({
       'dock.pendingAi': 'AI suggests a human · {risk} · {reason}',
       'dock.pendingLine': 'Awaiting approval since {time}',
       'dock.pendingDanger': 'Hit L0 hard risk ({rule}): not sent to the AI, never learned, straight to you',
-      'dock.pendingScriptRisk': 'Line {line} of {file} hits L0 ({rule}): not sent to the AI, straight to you',
+      'dock.pendingScriptRisk': '{file} line {line}: {rule}, not sent to the AI',
+      'dock.pendingScriptUnread': 'Could not read {file} ({why}): not sent to the AI, straight to you',
+      'why.missing': 'file not found',
+      'why.tooLarge': 'over 64 KB',
+      'why.binary': 'not a text file',
+      'why.notAFile': 'not a regular file',
+      'why.secretPath': 'credential path, not read',
+      'why.unknown': 'read failed',
       'dock.dismiss': 'Dismiss',
       'bar.strip': '{total} total · {allow} allowed · {deny} denied · {cancelled} cancelled · {unavailable} unavailable',
       'bar.total': '{n} total',
@@ -704,7 +718,7 @@ window.__ModuleLoader__.load({
       'config.modelLocalNote': 'While on, the three groups below — AI review, auto-pass and the rule engine — apply to this session only.\nTurning it off returns the session to the global settings and drops its own copy.',
       'setting.secAi': 'AI review',
       'setting.scriptDigest': 'Send the script digest to the reviewer',
-      'setting.scriptDigestNote': 'On by default; about 80–140 tokens more per review.\nThe script a command is about to run gets read, and the reviewer is told what it imports, where it writes / removes / executes / sends, what it reads — each with the line that proves it. A script that starts another script is followed one level and the rest is named as not read.\n**Turning this off does not blind L0**: the file is still read, and a script containing a deletion, a discard, credentials or remote execution still goes straight to a human without the model. This switch only decides how much the reviewer sees.\nReads stay under 64 KB; binaries and credential paths are never read, and a failed read is recorded instead of being treated as "nothing to see".',
+      'setting.scriptDigestNote': 'On by default; about 80–140 tokens more per review.\nThe script a command is about to run gets read, and the reviewer is told what it imports, where it writes / removes / executes / sends, what it reads — each with the line that proves it. A script that starts another script is followed one level and the rest is named as not read.\nReads stay under 64 KB; binaries and credential paths are never read, and a failed read is recorded instead of being treated as "nothing to see".',
       'setting.deleteRelax': 'Delete relaxation: one named file',
       'setting.deleteRelaxNote': 'On by default. Only this one shape is relaxed: removing one named file — no recursive flag, no wildcard, not a directory, no `..`, and one deletion per line; every other deletion still comes straight to you.\nIt changes who looks at this row, not whether it can auto-pass: the risk stays high, and memory and file auto-pass never apply, so such a delete can never be learned into a silent pass; whether it reaches the reviewer or you still follows the tool tier.\nTurn it off to be asked about every deletion, including the probe script you just created and are about to remove.',
       'setting.tokens': 'One review costs about {min}~{max} tokens (estimate; follows the switches below)',
@@ -2491,7 +2505,7 @@ window.__ModuleLoader__.load({
           // human hunting through a command that looks perfectly innocent.
           const hit = row.scriptHit;
           sub.textContent = hit !== undefined && hit !== null && typeof hit.file === 'string'
-            ? t('dock.pendingScriptRisk', { file: hit.file, line: String(hit.line === undefined ? '?' : hit.line), rule: String(hit.rule || row.riskRule || '') })
+            ? t('dock.pendingScriptRisk', { file: hit.file, line: String(hit.line), rule: String(hit.rule || row.riskRule || '') })
             : t('dock.pendingDanger', { rule: String(row.riskRule || t('row.highRisk')) });
         } else {
           sub.textContent = t('dock.pendingLine', { time: stampOf(row.startedAt) });
@@ -2513,6 +2527,21 @@ window.__ModuleLoader__.load({
       });
       node.appendChild(close);
       return node;
+    }
+
+    /**
+     * Why a script could not be read, in words. The scanner returns `missing` / `too-large` / and
+     * whatever the OS calls the failure; those are codes, and a card that prints `unreadable` is
+     * showing an internal name to a person who wants to know what to do next.
+     */
+    function whyText(t, why) {
+      const code = String(why === undefined || why === null ? '' : why);
+      if (code === 'missing') return t('why.missing');
+      if (code === 'too-large') return t('why.tooLarge');
+      if (code === 'binary') return t('why.binary');
+      if (code === 'not-a-file') return t('why.notAFile');
+      if (code === 'secret-path') return t('why.secretPath');
+      return code === '' ? t('why.unknown') : code;
     }
     /** One rotating ring, built with createElementNS so both seats can use it. */
     function spinnerNode() {
@@ -4261,13 +4290,16 @@ window.__ModuleLoader__.load({
             spin: stillReviewing,
             chip: '',
             main: String(row.toolName || '') + ' · ' + String(row.argsSummary || row.reason || '').slice(0, 160),
-            // A script hit is the one case where "waiting for you" is not enough: the command
-            // line looks innocent, so this card has to say which file and which line.
+            // Two different facts, two different sentences. "命中 L0" over a script nobody could
+            // open was a false alarm: the file was fine, the path was resolved against the wrong
+            // directory. Saying "没读到" is both true and actionable.
             sub: row.scriptHit !== undefined && row.scriptHit !== null && typeof row.scriptHit.file === 'string'
-              ? t('dock.pendingScriptRisk', { file: row.scriptHit.file, line: String(row.scriptHit.line === undefined ? '?' : row.scriptHit.line), rule: String(row.scriptHit.rule || row.riskRule || '') })
-              : (stillReviewing
-                ? t('dock.pendingReviewing', { sec: waited, spin: '' })
-                : t('dock.pendingLine', { time: stampOf(row.startedAt) })),
+              ? t('dock.pendingScriptRisk', { file: row.scriptHit.file, line: String(row.scriptHit.line), rule: String(row.scriptHit.rule || row.riskRule || '') })
+              : (Array.isArray(row.scriptUnread) && row.scriptUnread.length > 0 && typeof row.scriptUnread[0].file === 'string'
+                ? t('dock.pendingScriptUnread', { file: row.scriptUnread[0].file, why: whyText(t, row.scriptUnread[0].why) })
+                : (stillReviewing
+                  ? t('dock.pendingReviewing', { sec: waited, spin: '' })
+                  : t('dock.pendingLine', { time: stampOf(row.startedAt) }))),
             extra: [iconButton('close', t('dock.dismiss'), function () {
               dismissed.add(String(row.id));
               store.pending = store.pending.filter(function (item) { return item.id !== row.id; });

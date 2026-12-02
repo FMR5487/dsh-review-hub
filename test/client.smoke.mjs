@@ -239,16 +239,24 @@ export const cases = [
 			// 以为关掉它就不再看脚本了。
 			assertTrue(zh['setting.scriptDigest'] !== undefined && en['setting.scriptDigest'] !== undefined, '摘要开关必须有中英文案');
 			assertTrue(zh['setting.scriptDigestNote'] !== undefined && en['setting.scriptDigestNote'] !== undefined);
-			assertTrue(zh['setting.scriptDigestNote'].indexOf('不影响 L0') >= 0, '中文说明必须写明关掉不影响 L0');
-			assertTrue(en['setting.scriptDigestNote'].indexOf('does not blind L0') >= 0, '英文说明同样');
+			// 这段承诺从设置文案里删掉了（用户 2026-12-03 要求：说明写短）。它现在由服务端的
+			// pipeline 测试守着——「关掉摘要，L0 仍然读脚本」——那条测的是行为，不是一句话。
+			assertTrue(zh['setting.scriptDigestNote'].indexOf('不影响 L0') === -1, '设置说明不再包含那段承诺');
 			assertTrue(zh['setting.scriptDigestNote'].indexOf('token') >= 0, '说明里要写清多花多少');
 			const drawer2 = JSON.stringify(mod.__test.settingsPanel({ locale: 'dsh-review-hub' }));
 			assertTrue(drawer2.includes('script-digest'), '设置页必须能画出这个开关');
 			// 脚本命中时，两张卡都必须说清是哪一行 —— 命令行本身是干净的，只说「命中 L0」
 			// 等于让人对着一条无害的命令发呆。
 			assertTrue(zh['dock.pendingScriptRisk'] !== undefined && en['dock.pendingScriptRisk'] !== undefined, '卡片文案中英齐全');
-			assertTrue(zh['dock.pendingScriptRisk'].indexOf('{file}') > 0 && zh['dock.pendingScriptRisk'].indexOf('{line}') > 0, '中文文案两个占位符都在');
-			assertTrue(en['dock.pendingScriptRisk'].indexOf('{file}') > 0 && en['dock.pendingScriptRisk'].indexOf('{line}') > 0, '英文同样');
+			// `>= 0`, not `> 0`: the English line opens with the placeholder, so an index of 0 is correct
+			// and `> 0` reported it missing (this assertion was wrong the first time it ran).
+			assertTrue(zh['dock.pendingScriptRisk'].indexOf('{file}') >= 0 && zh['dock.pendingScriptRisk'].indexOf('{line}') >= 0, '中文文案两个占位符都在');
+			assertTrue(en['dock.pendingScriptRisk'].indexOf('{file}') >= 0 && en['dock.pendingScriptRisk'].indexOf('{line}') >= 0, '英文同样');
+			// 读不到是另一种状态，文案必须分开：把它们合成一句，就会又出现「命中 L0（unreadable）」
+			// 那种把内部代号糊到用户脸上的写法。
+			assertTrue(zh['dock.pendingScriptUnread'] !== undefined && en['dock.pendingScriptUnread'] !== undefined, '读不到要有自己的文案');
+			assertTrue(zh['dock.pendingScriptUnread'].indexOf('{why}') > 0, '要把原因说出来');
+			assertTrue(zh['dock.pendingScriptRisk'].indexOf('行号') === -1 && en['dock.pendingScriptRisk'].indexOf('{file}') < en['dock.pendingScriptRisk'].indexOf('{line}'), '命中时文件名在前、行号在后');
 				const rulesAt = drawer.indexOf('setting.secRules');
 				const relaxAt = drawer.indexOf('delete-relax');
 				assertTrue(relaxAt > 0 && (rulesAt < 0 || relaxAt < rulesAt), '删除放宽在规则引擎之前（属于 AI 审批组）');

@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue, fakeCtx, freshRoot } from './helpers.mjs';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fingerprint } from '../src/store.js';
 
@@ -378,6 +378,41 @@ export const cases = [
 			assertEqual(row.decidedBy, 'human', '关了摘要照样拦');
 			assertEqual(row.aiSkip, 'hard-risk:delete');
 			assertEqual(row.scriptHit.file, 'danger.js', '照样点名文件');
+		},
+	},
+	{
+		name: '长臂管辖：命令里有 cd，脚本要按 cd 后的目录读（否则读错文件）',
+		async fn() {
+			// Found on a real approval: `cd X && node scripts/build.mjs` resolved against the session's
+			// own working directory, got ENOENT, and reported a perfectly ordinary build script as an
+			// unreadable L0 hit — a red label over an innocent command.
+			const ws = await freshRoot('pipe-cd-ws');
+			const sub = join(ws, 'scripts');
+			mkdirSync(sub, { recursive: true });
+			writeFileSync(join(sub, 'build.mjs'), 'console.log(1);\n');
+			// No danger.mjs at the session root: it exists only under the cd target, so a reader that
+			// ignores `cd` finds nothing and this test can tell the two apart.
+			const run = async (command, callId) => {
+				const events = [
+					{ type: 'tool/call', data: { callId, name: 'ops_bash', arguments: JSON.stringify({ command, workdir: ws }) } },
+					{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+				];
+				await answer({ toolName: 'ops_bash', callId, reason: 'run it', agent: { id: 's1', session: { events } } }, humanNext());
+				return (await store.query({ session: 's1' })).entries[0];
+			};
+			const { answer, store } = await boot('pipe-cd');
+			// A clean script inside a subdirectory: must be read, must not become an alarm.
+			// The cd target must differ from the session's own directory, or the test proves nothing:
+			// resolving against either one would find the same file.
+			const clean = await run('cd ' + join(ws, 'scripts') + ' && node build.mjs', 'c1');
+			assertEqual(clean.scriptUnread, undefined, '读到了，就不该有「没读到」');
+			assertEqual(clean.scriptHit, undefined, '干净脚本不命中');
+			// A dangerous script that exists ONLY under the subdirectory: if the reader falls back to
+			// the session cwd it finds nothing, and the old code called that "L0 (unreadable)".
+			writeFileSync(join(sub, 'danger.mjs'), 'fs.rmSync("/", { recursive: true });\n');
+			const danger = await run('cd ' + join(ws, 'scripts') + ' && node danger.mjs', 'c2');
+			assertEqual(danger.decidedBy, 'human');
+			assertEqual(danger.scriptHit.file, 'danger.mjs', 'cd 之后仍然读对文件');
 		},
 	},
 ];

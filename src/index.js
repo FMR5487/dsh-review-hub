@@ -21,7 +21,7 @@ import { createRequire } from 'node:module';
 import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute } from './store.js';
 import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isSecretLike, isUnjudgedTool, toolsPolicyOf } from './policy.js';
-import { SCRIPT_MAX_BYTES, digestOf, languageOf, scanScript, scriptArgumentsOf } from './script.js';
+import { SCRIPT_MAX_BYTES, digestOf, languageOf, scanScript, scriptsInCommand } from './script.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES, builtinRules } from './builtinRules.js';
 import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
@@ -333,11 +333,14 @@ function scriptPathsOf(argsText, cwd) {
 	if (shell === '') return [];
 	const base = typeof cwd === 'string' ? cwd : '';
 	const out = [];
-	for (const raw of scriptArgumentsOf(shell)) {
-		const absolute = absoluteScriptPath(raw, base);
+	// `cd X && node build.js` runs the script in X, so the directory travels with each name:
+	// resolving against the session's own cwd read a different file, or none, and "no file" then
+	// reached the ledger as an unreadable script reported as L0 (2026-12-03).
+	for (const item of scriptsInCommand(shell, base)) {
+		const absolute = absoluteScriptPath(item.name, item.dir);
 		if (absolute === '') continue;
-		if (out.some((item) => item.absolute === absolute)) continue;
-		out.push({ path: raw, absolute });
+		if (out.some((entry) => entry.absolute === absolute)) continue;
+		out.push({ path: item.name, absolute });
 	}
 	return out;
 }
@@ -703,11 +706,16 @@ async function answerer(request, next) {
 	// done is made `node danger.js` look reviewed while nothing read it.
 	const scripts = scriptsFor(toolName, argsText, workspaceOfSession(sessionId) || workingDirectoryOf(events));
 	const scriptHits = [];
+	const unreadScripts = [];
 	const scriptDigests = [];
 	for (const item of scripts) {
 		if (typeof item.script !== 'string') {
-			// Not reading is not the same as reading nothing dangerous. The name travels with the row.
-			if (typeof item.unread === 'string') scriptHits.push({ rule: 'unreadable', label: '脚本读不到', file: item.name, why: item.unread });
+			// Not reading is not the same as reading nothing dangerous — but it is also not a hard
+			// risk. Reporting it as L0 put a red "命中 L0 (unreadable)" on a build script that was
+			// merely opened from the wrong directory, which teaches the human to distrust the label.
+			// It goes to a human *and* to the reviewer: a person decides, and the reviewer may still
+			// have an opinion about the command line itself.
+			if (typeof item.unread === 'string') unreadScripts.push({ file: item.name, path: item.path, why: item.unread });
 			continue;
 		}
 		const scan = scanScript(item.script, { language: languageOf(item.name) });
@@ -715,14 +723,17 @@ async function answerer(request, next) {
 		// The digest is a *reviewer* benefit, so it follows the reviewer's switch. L0 above does not.
 		if (settings?.scriptDigestEnabled !== false) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes, runs: scan.runs }));
 	}
-	const scriptRisk = scriptHits.length === 0 ? undefined : (scriptHits.find((hit) => hit.rule !== 'unreadable') ?? scriptHits[0]);
+	const scriptRisk = scriptHits.length === 0 ? undefined : scriptHits[0];
 	const { tier: baseTier, hardRisk, coarse, hardRiskExempt, deleteRelaxed } = classify(toolName, argsText, { toolsPolicy: toolsPolicyOf(settings), credentialExempt: settings?.credentialExemptPaths, deleteRelax: settings?.deleteRelaxEnabled !== false, scriptRisk });
 	// Two deterministic blockers, two names: L0 hard risk and L1 coarse keys.
 	// Either one means "no AI, no memory, no file switch — a human decides".
 	// `coarse` (the D layer) only blocks the reviewer: it is a shape we cannot judge, not a
 	// proven danger like L0. Memory and the file switch stay gated by `hardRisk` alone, so a
 	// human approving the same call three times can still teach it.
-	const tier = clampByAgent(baseTier, agentKind, settings?.agentPolicy);
+	// `let`, not `const`: a command whose script could not be read is downgraded to a human below,
+	// after the read has been attempted. That downgrade exists so an unread script never reaches
+	// the reviewer looking as if it had been inspected.
+	let tier = clampByAgent(baseTier, agentKind, settings?.agentPolicy);
 	// Opt-in per file, and never for a hard-risk call: the switch widens what may
 	// auto-pass, it does not disable the deterministic L0 layer.
 	// A relaxed delete is L0 in every way that matters except who judges it: it may reach the
@@ -753,6 +764,17 @@ async function answerer(request, next) {
 	row.tier = tier;
 	// Why the reviewer was never asked, when it never was. Without this the ledger only shows
 	// an absent aiSource, which reads as "something went wrong" when it is a designed skip.
+	// A script that could not be read. Not a hard risk — writing "命中 L0" over it turned a
+	// wrong-directory lookup into a red label on an ordinary build script, and a label that cries
+	// wolf is worse than no label. The call still stops: a command whose script nobody read must not
+	// reach the reviewer as if it had been inspected.
+	if (unreadScripts.length > 0 && tier === 'ai') {
+		tier = 'human';
+		row.tier = 'human';
+		row.aiReviewed = true;
+		row.aiSkip = 'script-unread:' + String(unreadScripts[0].why || 'unknown');
+		row.scriptUnread = unreadScripts.slice(0, 3);
+	}
 	if (tier !== 'ai') {
 		// A script whose contents tripped L0 says so, with the file and the line: "this command was
 		// bounced" is useless without "because the file it runs deletes a directory".
@@ -760,7 +782,7 @@ async function answerer(request, next) {
 			const hit = hardRisk.script;
 			row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
 			row.scriptHit = { file: hit.file, line: hit.line, rule: hit.rule, text: hit.text, why: hit.why };
-		} else if (hardRisk !== undefined) row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
+		} else if (row.aiSkip === undefined && hardRisk !== undefined) row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
 		else if (coarse !== undefined) row.aiSkip = 'coarse-key:' + String(coarse.rule || 'unknown');
 		else if (baseTier !== 'ai') row.aiSkip = 'tier:' + String(baseTier || 'human');
 		else row.aiSkip = 'policy:' + String(agentKind || 'unknown');
