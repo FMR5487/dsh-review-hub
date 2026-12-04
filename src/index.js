@@ -330,6 +330,17 @@ function shellOf(argsText) {
 	}
 }
 
+/** The directory a command line has cd'd into by its last statement. */
+function lastDirectoryOf(command, base) {
+	let dir = typeof base === 'string' ? base : '';
+	for (const piece of String(command === undefined || command === null ? '' : command).split(/&&|\|\||[;\n]/)) {
+		const cd = /^\s*cd\s+(.+?)\s*$/.exec(piece);
+		if (cd === null) continue;
+		const target = cd[1].trim().replace(/^["']|["']$/g, '');
+		if (target !== '' && target.startsWith('$') === false && target.startsWith('`') === false) dir = target;
+	}
+	return dir;
+}
 /** The files this call will execute, as paths we can actually open. */
 function scriptPathsOf(argsText, cwd) {
 	const text = typeof argsText === 'string' ? argsText : '';
@@ -345,13 +356,18 @@ function scriptPathsOf(argsText, cwd) {
 	// and L0 already reads it (that is what the JavaScript delete class is for).
 	const shell = typeof payload.command === 'string' ? payload.command : '';
 	if (shell === '') return [];
+	// The directory the *last* statement runs in. `cd .probe && python -m mypkg` names a package
+	// beside the cd target, not beside the session; scriptsInCommand already tracks that, and the
+	// module and package lookups below have to use the same answer or they read the wrong tree
+	// (found in the field 2026-12-05: `cd .probe && python -m mypkg` was never read at all).
 	const base = typeof cwd === 'string' ? cwd : '';
+	const effective = lastDirectoryOf(shell, base);
 	// `python -m pkg` names a module. A package sitting in the working directory is one stat away
 	// (`<cwd>/pkg/__main__.py`); a third-party one would need Python's own import machinery to
 	// find, and guessing at that reads the wrong file — so it stays an opaque runner.
 	const moduleName = pythonModuleOf(shell);
 	if (moduleName !== '') {
-		const entry = pythonModulePath(base, moduleName);
+		const entry = pythonModulePath(effective, moduleName);
 		if (entry !== '') {
 			const resolved = readPythonModule(entry, moduleName);
 			if (resolved !== undefined) return [resolved];
@@ -362,7 +378,7 @@ function scriptPathsOf(argsText, cwd) {
 	// forwarding is followed, because `"prod": "npm run build:prod"` is how these are written.
 	const scriptName = packageScriptNameOf(shell);
 	if (scriptName !== '') {
-		const pkgPath = base === '' ? 'package.json' : join(base, 'package.json');
+		const pkgPath = effective === '' ? 'package.json' : join(effective, 'package.json');
 		const resolved = readPackageScript(pkgPath, scriptName);
 		if (resolved !== undefined) return [resolved];
 	}

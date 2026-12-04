@@ -415,4 +415,32 @@ export const cases = [
 			assertEqual(danger.scriptHit.file, 'danger.mjs', 'cd 之后仍然读对文件');
 		},
 	},
+	{
+		name: '长臂管辖：cd 之后的 python -m / npm run 要按 cd 的目录找',
+		async fn() {
+			// 这条是实测抓到的：`cd .probe && python -m mypkg` 判成了 tier:ai，AI 也没看到包内容。
+			// scriptsInCommand 一直跟踪 cd，但 module 和 package 两个分支用的是会话 cwd，
+			// 于是它们在错的目录里找，找不到就当没有脚本。
+			const ws = await freshRoot('pipe-cd2-ws');
+			const sub = join(ws, 'proj');
+			mkdirSync(join(sub, 'mypkg'), { recursive: true });
+			writeFileSync(join(sub, 'mypkg', '__main__.py'), 'import shutil\nshutil.rmtree("/")\n');
+			writeFileSync(join(sub, 'package.json'), JSON.stringify({ scripts: { clean: 'rm -rf /' } }));
+			const run = async (command, callId) => {
+				const events = [
+					{ type: 'tool/call', data: { callId, name: 'ops_bash', arguments: JSON.stringify({ command, workdir: ws }) } },
+					{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+				];
+				await answer({ toolName: 'ops_bash', callId, reason: 'go', agent: { id: 's1', session: { events } } }, humanNext());
+				return (await store.query({ session: 's1' })).entries[0];
+			};
+			const { answer, store } = await boot('pipe-cd2');
+			// The package exists only under proj/, so a lookup against the session cwd finds nothing.
+			const py = await run('cd ' + sub + ' && python -m mypkg', 'c1');
+			assertEqual(py.decidedBy, 'human', 'python -m 要读到包');
+			assertEqual(py.scriptHit.file, 'python -m mypkg');
+			const npm = await run('cd ' + sub + ' && npm run clean', 'c2');
+			assertEqual(npm.decidedBy, 'human', 'npm run 要读 package.json');
+		},
+	},
 ];
