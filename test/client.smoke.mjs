@@ -903,4 +903,17 @@ export const cases = [
 			assertTrue(zh.indexOf('请用界面上选的语言写') > 0, '语言那行要翻');
 		},
 	},
+	{
+		name: 'client: 分隔线上方的行必须能收到 className（组件不透传就会静默失效）',
+		fn() {
+			// 这个 bug 活了很久：withDivider 用 h(last.type, {...className}) 克隆一行，而
+			// ApprovalRow 是函数组件——它只读 props.entry / props.opts，className 掉在地上。
+			// 挂到组件节点上的属性不会自动变成内层 div 的属性，React 也不会报错。
+			const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+			const row = src.slice(src.indexOf('function ApprovalRow'), src.indexOf('function approvalRowNode'));
+			assertTrue(row.indexOf('props.className') > 0, 'ApprovalRow 要把 className 传下去');
+			assertTrue(src.indexOf("(argFold === true ? ' ah-row-fold' : '') + extraClass") > 0, '行根节点要用上它');
+			assertTrue(src.indexOf('.ah-row-before-divider{border-bottom:0}') > 0, 'CSS 也得在');
+		},
+	},
 ];

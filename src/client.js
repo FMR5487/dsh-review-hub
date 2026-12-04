@@ -1207,7 +1207,7 @@ window.__ModuleLoader__.load({
       // 中 top-left, three text bars bottom-right, joined by a step with two right angles.
       // Drawn as strokes so it matches the other icons; the two halves are separate shapes rather
       // than a "中/EN" string, which at 14px collapsed into a grey smudge.
-      translate: 'M9.6 3.4H13.8V10.8',
+      translate: 'M10.6 2.8H16.8V9.8M3.2 13.2V17.2H9.2',
       // Four bars of uneven length: "statistics", not "settings".
       stats: 'M4.5 17V8.5M8.5 17V3.5M12.5 17V10.5M16.5 17V5.5',
       chevronDown: 'M5.5 8.2l4.5 4.6 4.5-4.6',
@@ -1260,12 +1260,12 @@ window.__ModuleLoader__.load({
         h('path', { key: 'step', d: ICON_PATHS.translate }),
         h('text', {
           key: 'zh',
-          x: 1.2, y: 9.4, fontSize: 9.4, fill: 'currentColor', stroke: 'none',
+          x: 0.6, y: 10.4, fontSize: 11.2, fill: 'currentColor', stroke: 'none',
           fontFamily: 'Microsoft YaHei, SimHei, sans-serif',
         }, '中'),
         h('text', {
           key: 'en',
-          x: 10.8, y: 18.8, fontSize: 8, fill: 'currentColor', stroke: 'none',
+          x: 10.8, y: 19.8, fontSize: 10, fill: 'currentColor', stroke: 'none',
           fontFamily: 'Arial, Helvetica, sans-serif', fontWeight: '600',
         }, 'A'),
       ];
@@ -5202,10 +5202,15 @@ window.__ModuleLoader__.load({
       const setRows = measured[1];
       const argsText = timelineTextOf(opts.t, entry);
       const box = useMeasuredRows(argsText, setRows);
-      return approvalRowNode(entry, Object.assign({}, opts, { argsBox: box, measuredRows: rows }));
+      // `className` arrives from withDivider, which clones this element to drop the border of the
+      // row above the rule. A component that ignores its props swallows it silently: the class
+      // went nowhere for months and the divider doubled up on the border it meant to replace
+      // (2026-12-05). Passed through as an extra class on the node this returns.
+      return approvalRowNode(entry, Object.assign({}, opts, { argsBox: box, measuredRows: rows, extraClass: props.className }));
     }
 
     function approvalRowNode(entry, opts) {
+        const extraClass = typeof opts.extraClass === 'string' ? ' ' + opts.extraClass : '';
         const chip = chipOf(entry, opts.t);
         const memory = memoryText(entry, opts.t);
         const laneTag = rowModelOf(entry);
@@ -5221,7 +5226,7 @@ window.__ModuleLoader__.load({
         const argOpen = typeof opts.isArgsOpen === 'function' ? opts.isArgsOpen(entry.id) : false;
         const mark = entry.outcome === 'rejected' ? '×' : (entry.outcome === 'allowed-once' ? '✓' : '·');
         return h('div', {
-          className: 'ah-row' + (argFold === true ? ' ah-row-fold' : ''),
+          className: 'ah-row' + (argFold === true ? ' ah-row-fold' : '') + extraClass,
           key: entry.id,
           // One number in one place: the clamp, the row's border and the button all follow it.
           style: argFold === true ? { '--ah-fold-lines': String(foldLines()) } : undefined,
