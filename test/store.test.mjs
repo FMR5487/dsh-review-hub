@@ -1,7 +1,7 @@
 import { assertEqual, assertTrue, freshRoot } from './helpers.mjs';
 import { clampAiTools, clampBoolMap, clampSettings, createStore, DEFAULT_SETTINGS, filePathOf, fingerprint } from '../src/store.js';
 import { argumentKeysOf, parseEscalation, toolBriefOf } from '../src/evidence.js';
-import { buildMessages } from '../src/review.js';
+import { buildMessages, systemPromptFor } from '../src/review.js';
 import { compactMessage, contextFor, redactContext } from '../src/context.js';
 import { environmentOf, pathScopeOf, pathsIn, workingDirectoryOf } from '../src/env.js';
 import { ignoredFields } from '../src/routes.js';
@@ -44,7 +44,9 @@ export const cases = [
 			const text = built.messages[0].content[0].text;
 			assertTrue(text.indexOf('environment:') >= 0, '提示里要有环境段');
 			assertTrue(text.indexOf('  inside a git repository: yes') >= 0, '缩进两格，属于 environment');
-			assertTrue(built.system.indexOf('Environment:') >= 0, '系统提示要解释这几行');
+			// 环境块按需发送：请求里没有环境时，解释它的那几行也不该占 token。
+			assertTrue(built.system.indexOf('Environment:') === -1, '没环境就不发解释段');
+			assertTrue(systemPromptFor({ env: true }).indexOf('Environment:') >= 0, '有环境才发');
 			assertTrue(buildMessages({ toolName: 'ops_shell', reason: 'r', summary: '{}' }).messages[0].content[0].text.indexOf('environment:') < 0, '没有环境就不写这一段');
 			assertEqual(clampSettings({}).aiEnvEnabled, true, '环境开关默认开');
 			assertEqual(clampSettings({}).aiNotifyHandover, false, '交权通知默认关');
@@ -107,7 +109,8 @@ export const cases = [
 			const text = withCtx.messages[0].content[0].text;
 			assertTrue(text.indexOf('conversation context — background only') >= 0, '上下文要有小标题');
 			assertTrue(text.indexOf('user: 改一下 README') >= 0, '上下文正文进去了');
-			assertTrue(withCtx.system.indexOf('Conversation context:') >= 0, '系统提示要声明它只是背景');
+			assertTrue(withCtx.system.indexOf('Conversation context:') === -1, '没上下文就不发解释段');
+			assertTrue(systemPromptFor({ context: true }).indexOf('Conversation context:') >= 0, '有上下文才发');
 			assertTrue(buildMessages({ toolName: 'pwsh', reason: 'r', summary: '{}' }).messages[0].content[0].text.indexOf('conversation context') < 0, '没有上下文就不写这一段');
 			// 设置：默认值与边界
 			assertEqual(clampSettings({}).aiContextEnabled, false, '上下文增强默认关');

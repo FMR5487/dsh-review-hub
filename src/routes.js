@@ -827,11 +827,15 @@ export function createRoutes(deps) {
 				const replay = replayOf(row, {
 					brief,
 					// Stated plainly in the panel: the system block is today's, not the one in force
-					// that day — prompt settings are not recorded per row.
+					// that day — prompt settings are not recorded per row. The *blocks* are decided by
+					// the row, which does record what the request carried.
 					system: systemPromptFor({
 						reasonChars: current.aiReasonChars,
 						locale: current.reviewerLocale === '' ? current.panelLocale : current.reviewerLocale,
 						append: current.promptAppend,
+						sandbox: row.reqMode,
+						env: Number(row.envChars) > 0,
+						context: Number(row.ctxChars) > 0,
 					}),
 				});
 				sendJson(res, 200, {

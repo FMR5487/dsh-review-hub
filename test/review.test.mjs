@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
-import { parseVerdict, buildMessages, createReviewer, systemPromptFor } from '../src/review.js';
+import { parseVerdict, buildMessages, createReviewer, systemPromptFor, replayOf } from '../src/review.js';
 
 const settings = (over) => Object.assign({
 	aiEnabled: true,
@@ -175,6 +175,44 @@ export const cases = [
 			const on = buildMessages({ toolName: 'ops_bash', summary: 'node build.js', runsScript: true, scriptDigest: 'script contents (a.js, 2 lines):' });
 			const withDigest = on.messages[0].content[0].text;
 			assertTrue(withDigest.indexOf('NOT SHOWN') === -1, '给了摘要就不要说没给');
+		},
+	},
+	{
+		name: 'review: 系统提示按需发块（不解释这次请求里没有的东西）',
+		fn() {
+			// 每次审批都要为整段提示付钱。解释「环境块」的三行，在请求根本没带环境时，
+			// 不提供任何判断依据——那不是额外的保险，是带账单的噪音。
+			const plain = systemPromptFor({ reasonChars: 80 });
+			assertTrue(plain.indexOf('Environment:') === -1, '没环境不发');
+			assertTrue(plain.indexOf('Conversation context:') === -1, '没上下文不发');
+			assertTrue(plain.indexOf('Sandbox permission:') === -1, '没提权不发');
+			// 但始终要有的几段一块都不能少
+			for (const must of ['Rules:', 'Risk levels', 'Reason text:', 'Running code you cannot see:']) {
+				assertTrue(plain.indexOf(must) >= 0, '常驻段不能丢: ' + must);
+			}
+			const sandbox = systemPromptFor({ reasonChars: 80, sandbox: 'danger-full-access' });
+			assertTrue(sandbox.indexOf('Sandbox permission:') >= 0, '有提权才发');
+			assertTrue(sandbox.indexOf('Environment:') === -1, '不连带发别的');
+			// 实测：最简 2073 字符，全开 3012 —— 常见请求省下约 250 字符（约 70 token）
+			assertTrue(plain.length < systemPromptFor({ reasonChars: 80, sandbox: 'x', env: true, context: true }).length);
+		},
+	},
+	{
+		name: 'review: 提示词页要还原真实的请求，包括脚本块',
+		fn() {
+			// 之前摘要算出来只发了模型、没进台账，于是提示词页少一整块——读起来像「模型只看命令行
+			// 就做了决定」，而它没有。三种情况都要能分开。
+			const fresh = replayOf({ toolName: 'ops_bash', reason: 'r', argsSummary: 'node b.js', argsText: '{}', runsScript: true, scriptDigest: 'script contents (a.js, 2 lines):' }, { brief: '', system: '' });
+			assertTrue(fresh.user.indexOf('headed for execution') >= 0, '新行还原摘要块');
+			assertEqual(fresh.missing.filter((m) => m.kind === 'script').length, 0, '新行不标缺失');
+			// 老行：跑了脚本但没存摘要 → 标缺失，且不冒出一句「没给模型看」
+			const old = replayOf({ toolName: 'ops_bash', reason: 'r', argsSummary: 'node b.js', argsText: '{}', runsScript: true }, { brief: '', system: '' });
+			assertEqual(old.missing.filter((m) => m.kind === 'script').length, 1, '老行标缺失');
+			assertEqual(old.user.indexOf('NOT SHOWN'), -1, '老行不指控模型没看');
+			// 没跑脚本的调用：两个都不能出现
+			const none = replayOf({ toolName: 'ops_bash', reason: 'r', argsSummary: 'ls', argsText: '{}' }, { brief: '', system: '' });
+			assertEqual(none.missing.filter((m) => m.kind === 'script').length, 0);
+			assertEqual(none.user.indexOf('NOT SHOWN'), -1);
 		},
 	},
 ];

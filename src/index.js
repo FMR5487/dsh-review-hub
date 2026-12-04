@@ -21,7 +21,7 @@ import { createRequire } from 'node:module';
 import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute } from './store.js';
 import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isSecretLike, isUnjudgedTool, toolsPolicyOf } from './policy.js';
-import { SCRIPT_MAX_BYTES, digestOf, languageOf, packageScriptNameOf, packageScriptOf, pythonModuleOf, pythonModulePath, runsOpaqueCode, scanScript, scriptsInCommand } from './script.js';
+import { SCRIPT_DIGEST_MAX_CHARS, SCRIPT_MAX_BYTES, digestOf, languageOf, packageScriptNameOf, packageScriptOf, pythonModuleOf, pythonModulePath, runsOpaqueCode, scanScript, scriptsInCommand } from './script.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES, builtinRules } from './builtinRules.js';
 import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
@@ -806,6 +806,9 @@ async function answerer(request, next) {
 		if (settings?.scriptDigestEnabled !== false) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes, runs: scan.runs }));
 	}
 	const scriptRisk = scriptHits.length === 0 ? undefined : scriptHits[0];
+	// Kept on the row so the prompt page can replay the request that was actually sent. The
+	// reviewer's copy and this one are the same string, built once.
+	const scriptDigest = scriptDigests.join('\n');
 	// Did this call name a script at all? Passed to the reviewer so a digest-free request can say
 	// "the code was not shown" instead of leaving the reviewer to assume there was nothing to show.
 	const runsScript = scripts.length > 0 || runsOpaqueCode(shellOf(argsText));
@@ -847,6 +850,10 @@ async function answerer(request, next) {
 	});
 	row.agentKind = agentKind;
 	row.tier = tier;
+	if (scriptDigest !== '') row.scriptDigest = scriptDigest;
+	// Recorded even when there is no digest: the prompt page needs to tell "this call ran no
+	// script" from "this call ran one and the row is too old to have its digest".
+	if (runsScript === true) row.runsScript = true;
 	// Why the reviewer was never asked, when it never was. Without this the ledger only shows
 	// an absent aiSource, which reads as "something went wrong" when it is a designed skip.
 	// A script that could not be read. Not a hard risk — writing "命中 L0" over it turned a
@@ -968,7 +975,7 @@ async function answerer(request, next) {
 				const cwd = workingDirectoryOf(events);
 				envGiven = cwd === '' ? '' : environmentOf(events, { root: cwd, isGit: isGitDir(cwd), argsText });
 			}
-			const review = maybeReview({ store, sessionId, toolName, agentKind, tier, tierName: tier, settings, request, evidence, fp, reason: escalation.operation, reqMode: escalation.mode, brief: settingForSession(settings, sessionId, 'aiToolBrief', 'aiToolBriefLocal') === true ? toolBriefFor(toolName) : undefined, env: envGiven, ctx: ctxGiven, scriptDigest: scriptDigests.join('\n'), runsScript, signal: reviewControl.signal });
+			const review = maybeReview({ store, sessionId, toolName, agentKind, tier, tierName: tier, settings, request, evidence, fp, reason: escalation.operation, reqMode: escalation.mode, brief: settingForSession(settings, sessionId, 'aiToolBrief', 'aiToolBriefLocal') === true ? toolBriefFor(toolName) : undefined, env: envGiven, ctx: ctxGiven, scriptDigest, runsScript, signal: reviewControl.signal });
 			let verdict;
 			let humanOutcome;
 			let handedOver = false;
@@ -1150,6 +1157,13 @@ async function answerer(request, next) {
 	// showed `decidedBy: rule` with an empty `ruleRef`, so the audit trail could not name the
 	// rule that allowed the call.
 	if (row.scriptHit !== undefined) finished.scriptHit = row.scriptHit;
+	// The digest as the reviewer received it, so the prompt page can show the request that was
+	// actually sent. Without it the page showed a request missing the whole script block, which
+	// read as "the model decided on the command line alone" when it had not (2026-12-04).
+	//
+	// Capped: a digest can run to a few hundred characters and the ledger keeps every row.
+	if (row.scriptDigest !== undefined && row.scriptDigest !== '') finished.scriptDigest = String(row.scriptDigest).slice(0, SCRIPT_DIGEST_MAX_CHARS);
+	if (row.runsScript === true) finished.runsScript = true;
 	if (row.ruleRef !== undefined) finished.ruleRef = row.ruleRef;
 	if (row.ruleAction !== undefined) finished.ruleAction = row.ruleAction;
 	if (row.reason !== undefined) finished.reason = row.reason;

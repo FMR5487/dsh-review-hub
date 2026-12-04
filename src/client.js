@@ -1207,7 +1207,7 @@ window.__ModuleLoader__.load({
       // 中 top-left, three text bars bottom-right, joined by a step with two right angles.
       // Drawn as strokes so it matches the other icons; the two halves are separate shapes rather
       // than a "中/EN" string, which at 14px collapsed into a grey smudge.
-      translate: 'M10.6 3.2H14.8V11.2',
+      translate: 'M9.6 3.4H13.8V10.8',
       // Four bars of uneven length: "statistics", not "settings".
       stats: 'M4.5 17V8.5M8.5 17V3.5M12.5 17V10.5M16.5 17V5.5',
       chevronDown: 'M5.5 8.2l4.5 4.6 4.5-4.6',
@@ -1260,14 +1260,14 @@ window.__ModuleLoader__.load({
         h('path', { key: 'step', d: ICON_PATHS.translate }),
         h('text', {
           key: 'zh',
-          x: 1.2, y: 10.6, fontSize: 10.4, fill: 'currentColor', stroke: 'none',
+          x: 1.2, y: 9.4, fontSize: 9.4, fill: 'currentColor', stroke: 'none',
           fontFamily: 'Microsoft YaHei, SimHei, sans-serif',
         }, '中'),
         h('text', {
           key: 'en',
-          x: 10.8, y: 19.4, fontSize: 6.6, fill: 'currentColor', stroke: 'none',
+          x: 10.8, y: 18.8, fontSize: 8, fill: 'currentColor', stroke: 'none',
           fontFamily: 'Arial, Helvetica, sans-serif', fontWeight: '600',
-        }, 'EN'),
+        }, 'A'),
       ];
     }
 
