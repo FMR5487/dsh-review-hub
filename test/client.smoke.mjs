@@ -867,4 +867,25 @@ export const cases = [
 			}
 		},
 	},
+	{
+		name: 'client: 提示词中文对照必须覆盖每一行（提示词改了要一起改）',
+		async fn() {
+			// The table is keyed by the whole line, so a reworded prompt silently stops translating.
+			// This is the guard: every line of today's prompt either has a row or matches a shape.
+			const def = await loadDefinition();
+			const mod = def.factory(requireStub);
+			const { systemPromptFor } = await import('../src/review.js');
+			const bag = mod.__test;
+			const prompt = systemPromptFor({ reasonChars: 80 });
+			const zh = bag.promptInChinese(prompt);
+			const enLines = prompt.split('\n');
+			const zhLines = zh.split('\n');
+			assertEqual(zhLines.length, enLines.length, '行数必须一致');
+			const untranslated = enLines.filter(function (line, i) { return line === zhLines[i] && /[A-Za-z]{3}/.test(line) === true; });
+			assertEqual(untranslated.length, 0, '这些行没有译文: ' + untranslated.slice(0, 2).join(' / '));
+			// The two runtime-valued lines must still be translated, not passed through.
+			assertTrue(zh.indexOf('不超过 N 字符') > 0, '理由上限那行要翻');
+			assertTrue(zh.indexOf('请用界面上选的语言写') > 0, '语言那行要翻');
+		},
+	},
 ];

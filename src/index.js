@@ -1046,7 +1046,13 @@ async function answerer(request, next) {
 		}
 		const text = typeof rescue === 'string' ? rescue : 'unavailable';
 		outcome = text === '' ? 'unavailable' : text;
-		if (outcome === 'unavailable' || outcome === 'cancelled') decidedBy = 'fallback';
+		if (outcome === 'unavailable' || outcome === 'cancelled') {
+			decidedBy = 'fallback';
+			// Why nobody decided. `unavailable` covers two very different stories — the chain threw,
+			// or there was nobody in it to answer — and the chip showed the same word for both. The
+			// catch above already writes `chain-threw: ...` into `note`, so that is the evidence.
+			row.fallbackCause = typeof row.note === 'string' && row.note.startsWith('chain-threw:') ? 'threw' : 'unanswered';
+		}
 		else decidedBy = Date.now() - started < HUMAN_MIN_MS ? 'external' : 'human';
 		counters[decidedBy] += 1;
 	} finally {
@@ -1153,6 +1159,7 @@ async function answerer(request, next) {
 		finished.fpMode = 'normalized';
 		if (Array.isArray(fpInfo.droppedKeys) && fpInfo.droppedKeys.length > 0) finished.droppedKeys = fpInfo.droppedKeys.slice(0, 12);
 	}
+	if (row.fallbackCause !== undefined) finished.fallbackCause = row.fallbackCause;
 	if (row.note !== undefined) finished.note = row.note;
 	// AI facts travel with whatever the row carries at settle time. The aiNote branch below
 	// only fires when the reviewer answered *before* the human; on the handover path it never
