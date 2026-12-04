@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
-import { scanScript, digestOf, scriptArgumentsOf, runsOpaqueCode, SCRIPT_MAX_BYTES } from '../src/script.js';
+import { scanScript, digestOf, scriptArgumentsOf, runsOpaqueCode, languageOf, packageScriptOf, packageScriptNameOf, SCRIPT_MAX_BYTES } from '../src/script.js';
 import { codeSpansOf } from '../src/policy.js';
 
 const js = (code) => scanScript(code, { language: 'js' });
@@ -206,6 +206,74 @@ export const cases = [
 			for (const command of ['echo hi', 'git status', 'ls -la', 'node app.js']) {
 				assertEqual(runsOpaqueCode(command), false, command + ' 不跑代码');
 			}
+		},
+	},
+	{
+		name: 'script: Python 有自己的注释与字符串（# 注释、三引号、f-string）',
+		fn() {
+			// Under shell rules `# rm -rf /` was live code and every apostrophe opened a string that
+			// never closed, so the rest of the file stopped being scanned.
+			assertEqual(languageOf('a.py'), 'py');
+			assertEqual(languageOf('a.pyw'), 'py');
+			assertEqual(languageOf('a.pyi'), 'py');
+			assertEqual(languageOf('a.sh'), 'shell');
+			const py = (code) => scanScript(code, { language: 'py' });
+			assertEqual(py('# rm -rf /').dangerHits.length, 0, '# 是注释');
+			assertEqual(py('\"\"\"说明：不要 rm -rf /\"\"\"').dangerHits.length, 0, 'docstring 是字符串');
+			assertEqual(py("msg = 'rm -rf / 很危险'").dangerHits.length, 0, '普通字符串');
+			assertEqual(py('rm -rf /').dangerHits.length > 0, true, '裸代码算');
+			assertEqual(py("os.system('rm -rf /')").dangerHits.length > 0, true, '交给执行器算');
+			assertEqual(py("eval('rm -rf /')").dangerHits.length > 0, true, 'Python 的 eval 也是执行器');
+		},
+	},
+	{
+		name: 'script: Python 用列表拼命令（subprocess.run）要拼回来看',
+		fn() {
+			// `['rm', '-rf', '/']` contains no phrase a pattern can find — the dangerous text is spread
+			// across three fragments. This is the idiom, not an edge case.
+			const py = (code) => scanScript(code, { language: 'py' });
+			assertEqual(py("subprocess.run(['rm', '-rf', '/'])").dangerHits.length > 0, true, '列表拼命令要命中');
+			assertEqual(py('subprocess.check_output([\"rm\", \"-rf\", \"/\"])').dangerHits.length > 0, true, '双引号同样');
+			// A list with a variable in it cannot be reconstructed, and inventing a value would put
+			// text in the scanner's mouth.
+			assertEqual(py('subprocess.run([cmd, \"-rf\", \"/\"])').dangerHits.length, 0, '含变量就不拼');
+			// A list handed to something that does not execute it stays text.
+			assertEqual(py("x = ['rm', '-rf', '/']").dangerHits.length, 0, '不交给执行器就不算');
+		},
+	},
+	{
+		name: 'script: npm run build 通过 package.json 解析成真实命令',
+		fn() {
+			// A package script is a name, not a path: nothing in the command line says what it does.
+			const pkg = JSON.stringify({ scripts: {
+				build: 'webpack --mode production',
+				prod: 'npm run build:prod',
+				'build:prod': 'webpack --mode production --env prod',
+				loop: 'npm run prod',
+				empty: '',
+			} });
+			assertEqual(packageScriptOf(pkg, 'build').command, 'webpack --mode production');
+			// One hop of forwarding is followed: `"prod": "npm run build:prod"` is how these are written.
+			assertEqual(packageScriptOf(pkg, 'prod').command, 'webpack --mode production --env prod');
+			assertEqual(packageScriptOf(pkg, 'prod').forwarded, 'build:prod');
+			// A second hop is not: it says so instead of following, because the chain has no floor.
+			assertEqual(packageScriptOf(pkg, 'loop').command, 'npm run build:prod');
+			assertEqual(packageScriptOf(pkg, 'loop').forwarded, 'prod');
+			assertEqual(packageScriptOf(pkg, 'nope').why, '没有这个脚本');
+			assertEqual(packageScriptOf('{oops', 'build').why, 'package.json 读不了');
+		},
+	},
+	{
+		name: 'script: 命令里的包脚本名字要认得出（含 pnpm / yarn 的省略写法）',
+		fn() {
+			assertEqual(packageScriptNameOf('npm run build'), 'build');
+			assertEqual(packageScriptNameOf('npm run build:prod'), 'build:prod');
+			assertEqual(packageScriptNameOf('pnpm build'), 'build');
+			assertEqual(packageScriptNameOf('yarn test'), 'test');
+			assertEqual(packageScriptNameOf('npm test'), 'test');
+			// `npm run` with no argument lists the scripts; it runs nothing.
+			assertEqual(packageScriptNameOf('npm run'), '');
+			assertEqual(packageScriptNameOf('node app.js'), '');
 		},
 	},
 ];

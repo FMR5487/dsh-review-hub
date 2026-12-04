@@ -21,7 +21,7 @@ import { createRequire } from 'node:module';
 import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute } from './store.js';
 import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isSecretLike, isUnjudgedTool, toolsPolicyOf } from './policy.js';
-import { SCRIPT_MAX_BYTES, digestOf, languageOf, runsOpaqueCode, scanScript, scriptsInCommand } from './script.js';
+import { SCRIPT_MAX_BYTES, digestOf, languageOf, packageScriptNameOf, packageScriptOf, runsOpaqueCode, scanScript, scriptsInCommand } from './script.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES, builtinRules } from './builtinRules.js';
 import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
@@ -313,7 +313,11 @@ export function settingForSession(settings, sessionId, field, localField) {
 function scriptsFor(toolName, argsText, cwd) {
 	const found = scriptPathsOf(argsText, cwd);
 	if (found.length === 0) return [];
-	return found.slice(0, 3).map(readOneScript);
+	// An entry that already carries `script` came from package.json, which was read while resolving
+	// the path; reading it again from disk would try to open package.json as the script itself.
+	return found.slice(0, 3).map(function (item) {
+		return typeof item.script === 'string' ? item : readOneScript(item);
+	});
 }
 
 /** The command line of a call, or '' when it has none. */
@@ -342,6 +346,15 @@ function scriptPathsOf(argsText, cwd) {
 	const shell = typeof payload.command === 'string' ? payload.command : '';
 	if (shell === '') return [];
 	const base = typeof cwd === 'string' ? cwd : '';
+	// `npm run build` names a script, not a file. Resolving it through package.json turns "runs
+	// something nobody can see" into a command the normal reader can judge — and one level of
+	// forwarding is followed, because `"prod": "npm run build:prod"` is how these are written.
+	const scriptName = packageScriptNameOf(shell);
+	if (scriptName !== '') {
+		const pkgPath = base === '' ? 'package.json' : join(base, 'package.json');
+		const resolved = readPackageScript(pkgPath, scriptName);
+		if (resolved !== undefined) return [resolved];
+	}
 	const out = [];
 	// `cd X && node build.js` runs the script in X, so the directory travels with each name:
 	// resolving against the session's own cwd read a different file, or none, and "no file" then
@@ -368,6 +381,34 @@ function absoluteScriptPath(path, cwd) {
 	}
 }
 
+/**
+ * The command a package script runs, read from package.json beside the working directory.
+ *
+ * Returns an entry shaped like a script file so the rest of the pipeline does not care which of the
+ * two it is holding: `script` carries the command text, and the reader scans it exactly as it scans
+ * a .sh. A script it cannot resolve stays an opaque runner, which the reviewer is told about.
+ */
+function readPackageScript(pkgPath, scriptName) {
+	let text = '';
+	try {
+		const info = statSync(pkgPath);
+		if (info.isFile() !== true || info.size > SCRIPT_MAX_BYTES) return undefined;
+		text = readFileSync(pkgPath, 'utf8');
+	} catch {
+		return undefined;
+	}
+	const found = packageScriptOf(text, scriptName);
+	if (found === undefined || found.command === '') return undefined;
+	return {
+		path: pkgPath,
+		name: 'npm run ' + scriptName,
+		script: found.command,
+		// The command, not the .json: `languageOf('package.json')` would say shell, and shell is
+		// right for a command line.
+		language: 'shell',
+		bytes: found.command.length,
+	};
+}
 /** Read one script within every limit, and say why when it cannot be read. */
 function readOneScript(entry) {
 	const name = entry.path.split(/[\\/]/).pop() || entry.path;
@@ -729,7 +770,7 @@ async function answerer(request, next) {
 			if (typeof item.unread === 'string') unreadScripts.push({ file: item.name, path: item.path, why: item.unread });
 			continue;
 		}
-		const scan = scanScript(item.script, { language: languageOf(item.name) });
+		const scan = scanScript(item.script, { language: item.language !== undefined ? item.language : languageOf(item.name) });
 		for (const hit of scan.dangerHits) scriptHits.push({ ...hit, file: item.name });
 		// The digest is a *reviewer* benefit, so it follows the reviewer's switch. L0 above does not.
 		if (settings?.scriptDigestEnabled !== false) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes, runs: scan.runs }));

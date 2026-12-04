@@ -145,6 +145,150 @@ export function runsOpaqueCode(command) {
 	return false;
 }
 
+
+/**
+ * Where the literals and comments are in a piece of Python.
+ *
+ * The JavaScript scanner cannot be reused: Python has no line comments, uses `#` instead, has
+ * three quote styles (two of them spanning lines), and its triple-quoted strings are how docstrings
+ * and SQL are written. Reading a .py with the JS rules reported `# rm -rf /` as live code and
+ * ended a string at the first quote of a triple.
+ *
+ * Same tag vocabulary as `codeSpansOf` — comment / string — so the two-pass reader downstream does
+ * not need to know which language produced them.
+ */
+
+/**
+ * Python calls that start another program.
+ *
+ * Kept apart from the JavaScript family because the names do not overlap at all: `subprocess.run(`
+ * and `os.system(` share nothing with `exec(` / `spawn(`, and a shared list would have to be so
+ * vague that it fired on ordinary method calls.
+ */
+//
+// `eval` / `exec` / `compile` are here too: they are Python builtins, not the JavaScript ones, and
+// `eval('rm -rf /')` in a .py is the same act as `os.system('rm -rf /')` with one more layer.
+const PY_EXECUTORS = /\b(?:subprocess\s*\.\s*(?:run|call|check_call|check_output|Popen)|os\s*\.\s*(?:system|popen|execv\w*|spawn\w*)|pty\s*\.\s*spawn|asyncio\s*\.\s*create_subprocess\w*|eval|exec|compile|__import__)\s*\(/;
+
+/**
+ * A Python command assembled from a list of literals: `['rm', '-rf', '/']`.
+ *
+ * This is the idiom, not the exception — `subprocess.run([...])` is how Python starts a program —
+ * and it defeats a pattern table, because the dangerous text is spread across three strings that
+ * never appear together. Joining them back is a reconstruction the line itself supports: every
+ * element is a literal, so the result is what would actually be executed.
+ *
+ * A list holding anything other than plain literals is not reconstructed: guessing the value of a
+ * variable would put text in the scanner's mouth.
+ */
+function joinedLiteralList(line) {
+	const open = line.indexOf('[');
+	if (open < 0) return '';
+	const close = line.indexOf(']', open);
+	if (close < 0) return '';
+	const inner = line.slice(open + 1, close);
+	const parts = [];
+	const pattern = /(['"])([^'"\\]*)\1/g;
+	let match;
+	while ((match = pattern.exec(inner)) !== null) parts.push(match[2]);
+	if (parts.length === 0) return '';
+	// Anything left over once the quoted literals are removed has to be a separator; if not, the
+	// list holds a name or a call and the reconstruction would be fiction.
+	const rest = inner.replace(/(['"])([^'"\\]*)\1/g, '').replace(/[\s,]/g, '');
+	if (rest !== '') return '';
+	return parts.join(' ');
+}
+/** Does the code before this string hand it to a Python executor? */
+function handsToPythonExecutor(text, stringStart) {
+	const from = Math.max(0, text.lastIndexOf('\n', stringStart - 1) + 1);
+	const before = text.slice(from, stringStart);
+	const call = before.slice(Math.max(0, before.length - 160)).replace(/\s*["'`]$/, '');
+	return PY_EXECUTORS.test(call) === true;
+}
+/**
+ * Resolve `npm run build` to the command it actually runs.
+ *
+ * A package script is a name, not a path: nothing in the command line says what it does, and the
+ * answer lives in package.json in the working directory. Reading it turns "runs something I cannot
+ * see" into "runs webpack --mode production", which the normal scan can then judge.
+ *
+ * One level of forwarding, deliberately. `"build": "npm run build:prod"` is common and one hop is
+ * cheap; `build:prod` → `build:prod:webpack` → … has no floor, and every hop is another file read
+ * inside an approval. When the second hop is also a forward, the result says so instead of
+ * following it.
+ *
+ * @returns {{ name: string, command: string, forwarded?: string, why?: string }|undefined}
+ */
+export function packageScriptOf(fileText, scriptName, depth = 1) {
+	let doc;
+	try {
+		doc = JSON.parse(String(fileText === undefined || fileText === null ? '' : fileText));
+	} catch {
+		return { name: scriptName, command: '', why: 'package.json 读不了' };
+	}
+	const scripts = doc !== null && typeof doc === 'object' && doc.scripts !== null && typeof doc.scripts === 'object' ? doc.scripts : {};
+	const command = typeof scripts[scriptName] === 'string' ? scripts[scriptName] : '';
+	if (command === '') return { name: scriptName, command: '', why: '没有这个脚本' };
+	// One hop: a script that runs another script is followed once, then reported as a forward.
+	const forward = /\b(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+(?:[\w:-]+\s+)*([\w:.-]+)/.exec(command);
+	if (forward === null) return { name: scriptName, command };
+	if (depth < 1) return { name: scriptName, command, forwarded: forward[1] };
+	const next = packageScriptOf(fileText, forward[1], depth - 1);
+	if (next === undefined || next.command === '') return { name: scriptName, command, forwarded: forward[1] };
+	return { name: scriptName, command: next.command, forwarded: forward[1] };
+}
+
+/**
+ * The package script a command line names, if any.
+ *
+ * `npm run build`, `pnpm build`, `yarn build`, `npm test` — the four ways to say it. `npm run`
+ * with no argument lists them, which runs nothing.
+ */
+export function packageScriptNameOf(command) {
+	const text = String(command === undefined || command === null ? '' : command);
+	const explicit = /\b(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+([\w:.-]+)/i.exec(text);
+	if (explicit !== null) return explicit[1];
+	const implicit = /\b(?:npm|pnpm|yarn|bun)\s+(test|start|build|install|ci)\b/i.exec(text);
+	return implicit === null ? '' : implicit[1];
+}
+export function pythonSpansOf(code) {
+	const spans = [];
+	const text = String(code);
+	let i = 0;
+	while (i < text.length) {
+		const ch = text.charAt(i);
+		if (ch === '#') {
+			const end = text.indexOf('\n', i);
+			const stop = end < 0 ? text.length : end;
+			spans.push([i, stop, 'comment']);
+			i = stop;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			const triple = text.startsWith(ch.repeat(3), i);
+			const open = triple === true ? 3 : 1;
+			let j = i + open;
+			while (j < text.length) {
+				const c = text.charAt(j);
+				if (c === '\\') { j += 2; continue; }
+				if (triple === true) {
+					if (text.startsWith(ch.repeat(3), j) === true) { j += 3; break; }
+				} else {
+					if (c === ch) { j += 1; break; }
+					// A single-quoted string cannot span a line; stopping there keeps a stray apostrophe
+					// in a comment from swallowing the rest of the file.
+					if (c === '\n') break;
+				}
+				j += 1;
+			}
+			spans.push([i, j, 'string']);
+			i = j;
+			continue;
+		}
+		i += 1;
+	}
+	return spans;
+}
 /** One line, trimmed, with tabs folded — the digest quotes it verbatim otherwise. */
 function lineAt(lines, index) {
 	const text = String(lines[index] ?? '').trim();
@@ -183,10 +327,11 @@ function insideSpan(spans, index) {
 export function scanScript(code, options = {}) {
 	const text = typeof code === 'string' ? code : '';
 	const lines = text.split('\n');
-	const isJs = options.language !== 'shell';
-	// Spans are computed once for the whole file: `codeSpansOf` walks the source, so asking it per
-	// line would restart the scanner on every iteration and lose the multi-line state.
-	const spans = isJs ? codeSpansOf(text) : [];
+	const language = options.language === 'js' || options.language === 'py' ? options.language : 'shell';
+	const isJs = language !== 'shell';
+	// Spans are computed once for the whole file: the scanner walks the source, so asking it per line
+	// would restart on every iteration and lose the multi-line state.
+	const spans = language === 'js' ? codeSpansOf(text) : (language === 'py' ? pythonSpansOf(text) : []);
 	// Character offset of each line start, so a per-line match can be tested against the spans.
 	const offsets = [];
 	let at = 0;
@@ -219,10 +364,19 @@ export function scanScript(code, options = {}) {
 		codeLines += 1;
 
 		// 1. Does the script already contain something L0 names? Same table, same answer.
+		// Python builds a command out of a list of literals, and no pattern can see through that:
+		// `['rm', '-rf', '/']` contains no phrase, only three fragments. The reconstruction is
+		// computed once per line and searched *as well as* the original, because that form is the
+		// idiom — `subprocess.run([...])` is how Python starts a program.
+		const rebuilt = language === 'py' && PY_EXECUTORS.test(trimmed) === true ? joinedLiteralList(trimmed) : '';
 		for (const entry of HARD_RISK_PATTERNS) {
 			for (const pattern of entry.patterns) {
 				pattern.lastIndex = 0;
-				if (pattern.test(trimmed) === false) continue;
+				const onLine = pattern.test(trimmed);
+				pattern.lastIndex = 0;
+				const onRebuilt = rebuilt !== '' && pattern.test(rebuilt);
+				pattern.lastIndex = 0;
+				if (onLine === false && onRebuilt === false) continue;
 				// Second pass: a hit's *location* decides whether it is a command or a mention.
 				//
 				//   code      already a command — flag it
@@ -235,14 +389,50 @@ export function scanScript(code, options = {}) {
 				// Only for action-shaped classes. A class that names a *target* is the opposite case:
 				// `.env` in a string is the file about to be read, not a quote.
 				if (isJs === true && entry.shape === 'command') {
-					const hitAt = trimmed.search(pattern);
+					// Python assembles a command from a list of literals: `['rm', '-rf', '/']` contains no
+					// phrase a pattern can find, so the reconstruction has to happen *before* the search,
+					// not after it. This is the idiom rather than the exception — `subprocess.run([...])`
+					// is how Python starts a program.
+					let searchIn = trimmed;
+					if (language === 'py' && PY_EXECUTORS.test(trimmed) === true) {
+						const joined = joinedLiteralList(trimmed);
+						if (joined !== '') searchIn = joined;
+					}
+					const hitAt = searchIn.search(pattern);
 					pattern.lastIndex = 0;
+					// A hit found in the *reconstruction* has no offset in the source, so it cannot be
+					// located among the spans. That is fine: the reconstruction only exists because the
+					// list was handed to an executor, which is the whole question the location would
+					// have answered.
+					if (searchIn !== trimmed) {
+						if (hitAt >= 0) {
+							dangerHits.push({ rule: entry.rule, label: entry.label, line: index + 1, text: lineAt(lines, index) });
+							break;
+						}
+						continue;
+					}
 					const absolute = hitAt < 0 ? lineStart : lineStart + (raw.length - raw.trimStart().length) + hitAt;
 					const kind = spanKindAt(spans, absolute);
 					// A regex literal is source, not a command: `/rm -rf \//` matches the text, it does not
 					// run it. This project writes such patterns into its own rule table.
 					if (kind === 'comment' || kind === 'regex') continue;
-					if (kind === 'string' && handsToExecutor(text, absolute) === false) continue;
+					if (kind === 'string') {
+						// Who receives the string decides. Python's executors take a list of literals as
+						// often as a single string, so that form is reconstructed first: the pieces are
+						// joined and re-tested, because `['rm', '-rf', '/']` never contains the phrase.
+						if (language === 'py') {
+							const joined = joinedLiteralList(trimmed);
+							if (joined !== '' && PY_EXECUTORS.test(trimmed) === true) {
+								const again = pattern.test(joined);
+								pattern.lastIndex = 0;
+								if (again === true) {
+									dangerHits.push({ rule: entry.rule, label: entry.label, line: index + 1, text: lineAt(lines, index) });
+									break;
+								}
+							}
+							if (handsToPythonExecutor(trimmed, absolute) === false) continue;
+						} else if (handsToExecutor(text, absolute) === false) continue;
+					}
 				}
 				dangerHits.push({ rule: entry.rule, label: entry.label, line: index + 1, text: lineAt(lines, index) });
 				break;
@@ -455,7 +645,13 @@ export function scriptArgumentsOf(command) {
 
 /** How to scan a script: only JavaScript gets the literal scanner, everything else is text. */
 export function languageOf(name) {
-	return /\.[cm]?[jt]sx?$/i.test(String(name)) ? 'js' : 'shell';
+	const text = String(name);
+	if (/\.[cm]?[jt]sx?$/i.test(text) === true) return 'js';
+	// Python gets its own rules rather than the shell fallback: `#` is a comment, and a string can
+	// span lines. Under shell rules a docstring reading `# rm -rf /` was live code and every
+	// apostrophe opened a "string" that never closed, so the rest of the file stopped being scanned.
+	if (/\.py[wi]?$/i.test(text) === true) return 'py';
+	return 'shell';
 }
 
 
