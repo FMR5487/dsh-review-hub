@@ -341,6 +341,12 @@ function lastDirectoryOf(command, base) {
 	}
 	return dir;
 }
+/** The directory part of a path, without pulling in the path module for one call. */
+function dirOf(path) {
+	const text = String(path === undefined || path === null ? '' : path);
+	const at = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+	return at <= 0 ? '' : text.slice(0, at);
+}
 /** The files this call will execute, as paths we can actually open. */
 function scriptPathsOf(argsText, cwd) {
 	const text = typeof argsText === 'string' ? argsText : '';
@@ -426,7 +432,7 @@ function readPackageScript(pkgPath, scriptName) {
 	}
 	const found = packageScriptOf(text, scriptName);
 	if (found === undefined || found.command === '') return undefined;
-	return {
+	const entry = {
 		path: pkgPath,
 		name: 'npm run ' + scriptName,
 		script: found.command,
@@ -435,6 +441,17 @@ function readPackageScript(pkgPath, scriptName) {
 		language: 'shell',
 		bytes: found.command.length,
 	};
+	// One step further down, and only one: `"clean": "node danger.js"` is a command line whose
+	// own script has to be read, or the package script is a dead end that hides whatever it runs.
+	// A `node x.js` in there is exactly the shape the rest of this file already knows how to
+	// follow, so it is handed back to the same reader rather than re-implemented here.
+	const nested = scriptsInCommand(found.command, dirOf(pkgPath));
+	if (nested.length > 0) {
+		const inner = readOneScript({ path: nested[0].name, absolute: absoluteScriptPath(nested[0].name, nested[0].dir) });
+		if (typeof inner.script === 'string') entry.nested = { file: inner.name, line: 0, script: inner.script, bytes: inner.bytes };
+		else if (typeof inner.unread === 'string') entry.nested = { file: inner.name, unread: inner.unread };
+	}
+	return entry;
 }
 /**
  * A local Python package's `__main__.py`, read like any other script.
@@ -818,6 +835,13 @@ async function answerer(request, next) {
 		}
 		const scan = scanScript(item.script, { language: item.language !== undefined ? item.language : languageOf(item.name) });
 		for (const hit of scan.dangerHits) scriptHits.push({ ...hit, file: item.name });
+		// The one step down a package script's own command: `"clean": "node danger.js"` runs a file
+		// whose contents decide the answer, and stopping at the command line made that file invisible.
+		// Its hits are attributed to the file that contains them, not to `npm run clean`.
+		if (item.nested !== undefined && typeof item.nested.script === 'string') {
+			const inner = scanScript(item.nested.script, { language: languageOf(item.nested.file) });
+			for (const hit of inner.dangerHits) scriptHits.push({ ...hit, file: item.nested.file });
+		}
 		// The digest is a *reviewer* benefit, so it follows the reviewer's switch. L0 above does not.
 		if (settings?.scriptDigestEnabled !== false) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes, runs: scan.runs }));
 	}

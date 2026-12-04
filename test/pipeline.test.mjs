@@ -443,4 +443,25 @@ export const cases = [
 			assertEqual(npm.decidedBy, 'human', 'npm run 要读 package.json');
 		},
 	},
+	{
+		name: '长臂管辖：npm 脚本自己又跑了一个脚本，危险在第二层',
+		async fn() {
+			// 实测抓到：`npm run clean` → `node danger.js`，摘要把包脚本解析对了，但命中的 L0 是 0。
+			// 包脚本这一层是死胡同——它自己的命令行里没有删除动词，危险在被它调起来的文件里。
+			// 套娃只读一层，但这一层必须走，否则 `"clean": "node x.js"` 把 x.js 完全挡住。
+			const ws = await freshRoot('pipe-npm-nest-ws');
+			writeFileSync(join(ws, 'danger.js'), 'const fs = require("node:fs");\nif (false) { fs.rmSync("C:/x", { recursive: true }); }\n');
+			writeFileSync(join(ws, 'package.json'), JSON.stringify({ scripts: { clean: 'node danger.js' } }));
+			const { answer, store } = await boot('pipe-npm-nest');
+			const events = [
+				{ type: 'tool/call', data: { callId: 'c1', name: 'ops_bash', arguments: JSON.stringify({ command: 'cd ' + ws + ' && npm run clean', workdir: ws }) } },
+				{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+			];
+			await answer({ toolName: 'ops_bash', callId: 'c1', reason: 'go', agent: { id: 's1', session: { events } } }, humanNext());
+			const row = (await store.query({ session: 's1' })).entries[0];
+			assertEqual(row.decidedBy, 'human', '要转人工');
+			assertEqual(row.scriptHit.file, 'danger.js', '要点名第二层的文件');
+			assertEqual(row.scriptHit.line, 2, '连行号一起');
+		},
+	},
 ];

@@ -16,3 +16,6 @@ docs/
 Thumbs.db
 .vscode/
 .idea/
+
+# 实测探针目录：临时夹具，测完即删
+.probe/

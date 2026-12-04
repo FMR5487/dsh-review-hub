@@ -1,9 +1,0 @@
-{
-  "name": "probe-pkg",
-  "version": "1.0.0",
-  "private": true,
-  "scripts": {
-    "clean": "node danger.js",
-    "clean2": "npm run clean"
-  }
-}
