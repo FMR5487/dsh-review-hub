@@ -248,6 +248,17 @@ export const cases = [
 			// 脚本命中时，两张卡都必须说清是哪一行 —— 命令行本身是干净的，只说「命中 L0」
 			// 等于让人对着一条无害的命令发呆。
 			assertTrue(zh['dock.pendingScriptRisk'] !== undefined && en['dock.pendingScriptRisk'] !== undefined, '卡片文案中英齐全');
+			// 链路抛错是一句诊断，不是「理由」。它曾经同时出现在 chip 前缀和详情里，
+			// 原文 `chain-threw: typert gateway: Remote event was cancelled` 就这么糊在用户脸上。
+			const chipBag = mod.__test;
+			const threw = chipBag.chipOf({ decidedBy: 'fallback', outcome: 'unavailable', note: 'chain-threw: typert gateway: Remote event was cancelled' }, (k) => k);
+			assertEqual(threw.text, 'chip.fallbackThrew', 'chip 说链路出错');
+			assertEqual(threw.pre, '', 'chip 上不带原文');
+			const unanswered = chipBag.chipOf({ decidedBy: 'fallback', outcome: 'unavailable', fallbackCause: 'unanswered' }, (k) => k);
+			assertEqual(unanswered.text, 'chip.fallbackUnanswered', '没人应答单独一句');
+			const block = chipBag.reasonBlockOf({ decidedBy: 'fallback', outcome: 'unavailable', note: 'chain-threw: boom' });
+			assertEqual(block.label, 'row.chainThrew', '详情里单独标一行');
+			assertEqual(block.ai, 'boom', '原文留在详情里，供排查');
 			// `>= 0`, not `> 0`: the English line opens with the placeholder, so an index of 0 is correct
 			// and `> 0` reported it missing (this assertion was wrong the first time it ran).
 			assertTrue(zh['dock.pendingScriptRisk'].indexOf('{file}') >= 0 && zh['dock.pendingScriptRisk'].indexOf('{line}') >= 0, '中文文案两个占位符都在');

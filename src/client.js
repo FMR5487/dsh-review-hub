@@ -74,6 +74,7 @@ window.__ModuleLoader__.load({
       'chip.fallback': '不可用',
       'chip.fallbackUnanswered': '没人应答',
       'chip.fallbackThrew': '链路出错',
+      'row.chainThrew': '链路抛错',
       'chip.external': '外部裁决',
       'memory.progress': '记忆 {count}/{threshold} 次',
       'memory.progressLead': '记忆',
@@ -242,7 +243,8 @@ window.__ModuleLoader__.load({
       'search.failed': '台账读取失败',
       'search.more': '只显示前 {n} 条',
       'prompt.open': '查看提示词',
-      'prompt.translate': '切换中英文（把这段提示词翻成中文看）',
+      'prompt.translate': '翻成中文看',
+      'prompt.translateBack': '看回英文原文',
       'prompt.tabTitle': '明镜 · 提示词',
       'prompt.system': '系统提示（system）',
       'prompt.user': '用户消息（user）',
@@ -473,6 +475,7 @@ window.__ModuleLoader__.load({
       'chip.fallback': 'Unavailable',
       'chip.fallbackUnanswered': 'No one answered',
       'chip.fallbackThrew': 'Chain failed',
+      'row.chainThrew': 'The chain threw',
       'chip.external': 'External',
       'memory.progress': 'memory {count}/{threshold}',
       'memory.progressLead': 'memory',
@@ -641,7 +644,8 @@ window.__ModuleLoader__.load({
       'search.failed': 'the ledger could not be read',
       'search.more': 'showing the first {n} only',
       'prompt.open': 'View the prompt',
-      'prompt.translate': 'Toggle Chinese (read this prompt in Chinese)',
+      'prompt.translate': 'Read this in Chinese',
+      'prompt.translateBack': 'Back to the English original',
       'prompt.tabTitle': 'MingJing · Prompt',
       'prompt.system': 'system prompt',
       'prompt.user': 'user message',
@@ -1193,6 +1197,9 @@ window.__ModuleLoader__.load({
       // Two sheets, the way the host draws it: the back one only shows its corner.
       copy: 'M7.4 6.4V4.7A1.7 1.7 0 0 1 9.1 3h5.2A1.7 1.7 0 0 1 16 4.7v5.2a1.7 1.7 0 0 1-1.7 1.7h-1.7M4 9.2a1.7 1.7 0 0 1 1.7-1.7h5.1A1.7 1.7 0 0 1 12.5 9.2v5.1A1.7 1.7 0 0 1 10.8 16H5.7A1.7 1.7 0 0 1 4 14.3z',
       close: 'M6 6l8 8M14 6l-8 8',
+      // A globe for "translate": the two meridians read as a language swap without needing a word,
+      // and a "文/A" glyph would be cut off at this size.
+      translate: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.4 3.8 5.6 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.6-3.8-9S9.5 5.4 12 3z',
       // Four bars of uneven length: "statistics", not "settings".
       stats: 'M4.5 17V8.5M8.5 17V3.5M12.5 17V10.5M16.5 17V5.5',
       chevronDown: 'M5.5 8.2l4.5 4.6 4.5-4.6',
@@ -1463,9 +1470,12 @@ window.__ModuleLoader__.load({
       const note = typeof entry.note === 'string' ? entry.note.trim() : '';
       const cause = typeof entry.fallbackCause === 'string' ? entry.fallbackCause : '';
       if (cause === 'unanswered') return { text: t('chip.fallbackUnanswered'), pre: '' };
-      if (cause === 'threw') return { text: t('chip.fallbackThrew'), pre: note === '' ? '' : note.slice(0, 60) };
+      // The raw text goes into the details, not into the chip: `chain-threw: typert gateway:`
+      // is a diagnostic for whoever debugs the plugin, and a chip that shows it reads as if the
+      // approval failed for a reason the human can act on.
+      if (cause === 'threw') return { text: t('chip.fallbackThrew'), pre: '' };
       // Rows written before `fallbackCause` existed: `note` is the only evidence there is.
-      if (note !== '') return { text: t('chip.fallbackThrew'), pre: note.slice(0, 60) };
+      if (note !== '') return { text: t('chip.fallbackThrew'), pre: '' };
       return { text: t('chip.fallback'), pre: '' };
     }
     /** The file this approval touches and how many human approvals it has, if known. */
@@ -1689,6 +1699,11 @@ window.__ModuleLoader__.load({
       'per-turn review budget spent',
       'no llm service',
       'ai disabled',
+      // The chain itself threw. This is a diagnostic string the catch wrote, and it was being
+      // rendered as the row's *reason* — "chain-threw: typert gateway: Remote event was
+      // cancelled" sat where a person's explanation belongs, twice per row: once in the chip's
+      // `pre` and once in the details (2026-12-04).
+      'chain-threw:',
     ];
 
     /**
@@ -1794,6 +1809,11 @@ window.__ModuleLoader__.load({
       // it is an audit fact, not something to interrupt the human with.
       if (typeof entry.aiSkip === 'string' && entry.aiSkip !== '') {
         return { own: own, ai: entry.aiSkip, label: 'row.aiSkipLabel', risk: risk };
+      }
+      // The chain threw: the only truth the row has is a diagnostic, and it belongs in the detail
+      // under its own label. Without this it fell through to `own` and read as someone's reason.
+      if (typeof entry.note === 'string' && entry.note.startsWith('chain-threw:') === true) {
+        return { own: own, ai: entry.note.slice('chain-threw:'.length).trim(), label: 'row.chainThrew', risk: risk };
       }
       if (ai === '' || ai === own) return { own: own !== '' ? own : ai, ai: '', label: '', risk: '' };
       if (aiEscalated(entry) === true) return { own: own, ai: ai, label: 'row.aiReject', risk: risk };
@@ -3555,7 +3575,7 @@ window.__ModuleLoader__.load({
   // control is an icon and stays out of the reading column.
   '.ah-prompt-head{display:flex;align-items:center;gap:8px}',
   '.ah-prompt-head>span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-  '.ah-prompt-zh{flex:0 0 auto;width:auto;height:20px;padding:0 6px;border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:5px;background:transparent;font-size:11px;line-height:1;opacity:.62;transition:opacity .12s ease,color .12s ease}',
+  '.ah-prompt-zh{flex:0 0 auto;opacity:.62;transition:opacity .12s ease,color .12s ease}',
   '.ah-prompt-zh:hover{opacity:1}',
   '.ah-prompt-zh.is-on{opacity:1;color:var(--ah-ai-fg);border-color:currentColor}',
   // The search is a list, not a card: one line per row, no boxes, so a long result set stays
@@ -7089,16 +7109,17 @@ window.__ModuleLoader__.load({
         h('div', { className: 'ah-section ah-prompt-head', key: 'head' }, [
           h('span', { key: 'title' }, String(data.row && data.row.toolName || '') + ' · ' + t('prompt.model', { model: String(data.row && data.row.aiModel || '—') })),
           // Top-right, icon only: the prompt is the content, and a labelled button here would take
-          // a line away from it. `aria-pressed` is what tells a screen reader this is a toggle.
+          // a line away from it. `aria-pressed` is what tells a screen reader this is a toggle,
+          // and the tooltip says what the click will do rather than what the state is.
           h('button', {
             type: 'button',
             key: 'zh',
             className: 'ah-icon-btn ah-prompt-zh' + (zh === true ? ' is-on' : ''),
-            title: t('prompt.translate'),
-            'aria-label': t('prompt.translate'),
+            title: zh === true ? t('prompt.translateBack') : t('prompt.translate'),
+            'aria-label': zh === true ? t('prompt.translateBack') : t('prompt.translate'),
             'aria-pressed': zh === true ? 'true' : 'false',
             onClick: function () { setZh(zh !== true); },
-          }, '中/EN'),
+          }, icon('translate')),
         ]),
         h('div', { className: 'ah-section', key: 'sys' }, t('prompt.system')),
         h('pre', { className: 'ah-prompt-body', key: 'sysbody' }, show(data.system)),
