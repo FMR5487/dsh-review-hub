@@ -324,6 +324,35 @@ export function clampBoolMap(value) {
  * A closed list on purpose. A snapshot that absorbed every setting would quietly pin each new
  * setting to whatever existed the day the session was pinned.
  */
+/**
+ * Bumped whenever a **default** changes in a way an existing install should adopt.
+ *
+ * Why it exists: a saved settings.json is a full snapshot, so a value that was never touched is
+ * indistinguishable from one that was set to the default on purpose. Without a version there is no
+ * way to tell "this install has never seen the new default" from "this person chose the old value".
+ *
+ * The migration is deliberately blunt: on a bump, any *advanced* key still equal to the old
+ * default is dropped, which lets it fall back to the new one. A value someone set to the old
+ * default deliberately will be moved too — accepted, because the alternative is that no improved
+ * default ever reaches an existing install (which is what had happened: humanFirstMs sat at 8000
+ * on this machine for days after the default became 12500).
+ *
+ * Only advanced settings migrate. Ordinary switches (aiEnabled, panelLocale, …) are touched only
+ * by the person, and a migration has no business guessing about them.
+ */
+export const DEFAULTS_VERSION = 2;
+
+/**
+ * The defaults as of each past version, for the keys that have since changed.
+ *
+ * A migration can only recognise "still the old default" if it knows what the old default was.
+ * Keys that never changed do not belong here.
+ */
+export const PREVIOUS_DEFAULTS = Object.freeze({
+	humanFirstMs: [8000],
+	maxEntriesPerSession: [2000],
+});
+
 export const SESSION_FIELDS = Object.freeze([
 	'aiEnabled', 'reviewerModel', 'reviewTimeoutMs', 'humanFirstMs',
 	'aiToolBrief', 'aiContextEnabled', 'aiContextTurns', 'aiContextTokens', 'aiEnvEnabled',
@@ -331,6 +360,30 @@ export const SESSION_FIELDS = Object.freeze([
 	'rulesEnabled', 'deleteRelaxEnabled',
 ]);
 
+/**
+ * Pull an existing install onto the current defaults.
+ *
+ * Returns the patch to drop, or null when there is nothing to do. The saved document is a full
+ * snapshot, so "never touched" and "set to the default on purpose" look identical; the version
+ * number is the only evidence that separates an install which has never seen a new default from
+ * one that chose to stay on the old value.
+ *
+ * Only advanced keys are considered — the list below is explicit rather than derived, because a
+ * migration that silently rewrites ordinary switches would be changing decisions nobody asked it
+ * to touch.
+ */
+export function migrationOf(saved) {
+	const doc = saved !== null && typeof saved === 'object' && Array.isArray(saved) === false ? saved : {};
+	const at = Number(doc.defaultsVersion) || 0;
+	if (at >= DEFAULTS_VERSION) return null;
+	const drop = {};
+	for (const [key, past] of Object.entries(PREVIOUS_DEFAULTS)) {
+		if (Object.prototype.hasOwnProperty.call(doc, key) === false) continue;
+		const now = JSON.stringify(doc[key]);
+		if (past.some(function (value) { return JSON.stringify(value) === now; }) === true) drop[key] = true;
+	}
+	return { version: DEFAULTS_VERSION, drop: Object.keys(drop) };
+}
 export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	const next = {
 		...DEFAULT_SETTINGS,
@@ -638,7 +691,21 @@ export function createStore(options = {}) {
 					if (error?.code !== 'ENOENT') degraded = true;
 				}
 				try {
-					settings = clampSettings(await readJson(settingsPath), DEFAULT_SETTINGS);
+					const saved = await readJson(settingsPath);
+					// An install that has never seen the current defaults adopts them here, before anything
+					// reads a setting. The dropped keys fall back through clampSettings below.
+					const move = migrationOf(saved);
+					if (move !== null && move.drop.length > 0) {
+						for (const key of move.drop) delete saved[key];
+						settings = clampSettings(saved, DEFAULT_SETTINGS);
+						settings.defaultsVersion = move.version;
+						// Written back at once: a migration that only lives in memory runs again next start,
+						// and the row it was supposed to fix comes back the third time as "user chose it".
+						await writeAtomic(settingsPath, settingsSnapshot());
+					} else {
+						settings = clampSettings(saved, DEFAULT_SETTINGS);
+						if (move !== null) settings.defaultsVersion = move.version;
+					}
 				} catch (error) {
 					if (error?.code !== 'ENOENT') degraded = true;
 				}

@@ -860,7 +860,13 @@ export const cases = [
 			assertTrue(src.includes('命中率 {rate}%'), '统计里要显示缓存命中率——没有这个数，前缀稳定化只能靠猜');
 			assertTrue(src.includes('store.configIgnored = Array.isArray(body.ignored)'), '保存回执里的 ignored 要接住');
 			assertTrue(src.includes("flipSession('aiToolBrief'"), '开关要能写进设置（按会话时可以只写本会话）');
-			assertTrue(src.includes('aiToolBrief: true'), '客户端默认值必须与服务端一致（默认开）');
+			// 默认值只有服务端一份。客户端曾经抄了一份镜像，两边漂了：镜像说
+			// maxEntriesPerSession 2000 / humanFirstMs 8000，服务端早已是 200 / 12500，
+			// 于是「恢复默认」恢复出两个从来不是默认的值。现在客户端不再持有任何默认值。
+			assertTrue(src.includes('function setDefaults('), '客户端要从服务端接默认值');
+			assertTrue(src.includes('function defaultOf('), '读默认值要走同一个入口');
+			assertEqual(src.includes('ADVANCED_DEFAULTS'), false, '客户端不许再留一份镜像');
+			assertTrue(src.includes('setDefaults(body.defaults)'), '/config 的默认值要接住');
 			// 陌生工具图标：本机做不出真实行，只能在预览里把三态摆出来看
 			assertTrue(src.includes('function aiPickerNode(t, picker, onPick)'), '图标要抽成可复用节点');
 			assertTrue(src.includes('aiPickerNode(opts.t, aiPickerOf(entry))'), '行上仍用同一份构建');
@@ -874,11 +880,12 @@ export const cases = [
 			assertTrue(src.includes("timed.push({ ts: Number(row.startedAt)"), '审批中卡片也要进同一条时间线');
 			assertTrue(src.includes("timed.push({ ts: Number(hint.ts)"), '已决提示卡进同一条时间线');
 			assertTrue(src.includes("=== ownSid) continue;"), '其它会话卡不许覆盖当前会话');
-			const defaultsAt = src.indexOf('const ADVANCED_DEFAULTS');
-			assertTrue(defaultsAt > 0, '找不到 ADVANCED_DEFAULTS');
-			const defaultsBlock = src.slice(defaultsAt, src.indexOf('const ADVANCED_GROUP_FIELDS'));
+			// The card's fields must all have a server-side default, or "restore default" has nothing
+			// to restore and the changed-dot can never light up. The table is read from the server now,
+			// so this checks the real source instead of a copy that could agree with itself.
+			const { DEFAULT_SETTINGS } = await import('../src/store.js');
 			for (const field of ['pollMs', 'maxEntriesPerSession', 'humanFirstMs', 'reviewTimeoutMs', 'aiCacheTtlMs', 'aiReasonChars', 'clearEnabled', 'promptAppend', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiContextTurns', 'aiContextTokens', 'reviewerLocale', 'aiBudgetPerTurn', 'aiBreakerFails', 'aiTools', 'aiToolsDeny', 'snapshotRetentionDays', 'debugHeaders', 'debugReview', 'strictVerdict']) {
-				assertTrue(defaultsBlock.includes(field + ':'), 'ADVANCED_DEFAULTS 缺 ' + field);
+				assertTrue(Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, field), 'DEFAULT_SETTINGS 缺 ' + field);
 			}
 		},
 	},

@@ -1,5 +1,7 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assertEqual, assertTrue, freshRoot } from './helpers.mjs';
-import { clampAiTools, clampBoolMap, clampSettings, createStore, DEFAULT_SETTINGS, filePathOf, fingerprint } from '../src/store.js';
+import { migrationOf, DEFAULTS_VERSION, clampAiTools, clampBoolMap, clampSettings, createStore, DEFAULT_SETTINGS, filePathOf, fingerprint } from '../src/store.js';
 import { argumentKeysOf, parseEscalation, toolBriefOf } from '../src/evidence.js';
 import { buildMessages, systemPromptFor } from '../src/review.js';
 import { compactMessage, contextFor, redactContext } from '../src/context.js';
@@ -512,6 +514,42 @@ export const cases = [
 			assertEqual(written.reviewerModelLocal.s1, 'a/b');
 			assertTrue(Object.prototype.hasOwnProperty.call(written.reviewerModelLocal, 's2'), '空串键写进去了');
 			assertTrue(Object.prototype.hasOwnProperty.call(store.settingsSnapshot().reviewerModelLocal, 's2'), '快照是深拷贝，键仍在');
+		},
+	},
+	{
+		name: 'store: 默认值迁移 —— 旧默认被换成新的，用户自己设的值不动',
+		fn() {
+			// 保存的是全量快照，「没改过」和「改成默认值」长得一模一样。版本号是唯一能分开
+			// 两者的证据。这条迁移是钝的：等于旧默认的键一律丢掉，让它落回新默认。
+			assertEqual(migrationOf({}).drop.length, 0, '全新安装没有要迁移的键');
+			assertEqual(migrationOf({ humanFirstMs: 8000 }).drop.join(','), 'humanFirstMs', '旧默认要换');
+			assertEqual(migrationOf({ maxEntriesPerSession: 2000 }).drop.join(','), 'maxEntriesPerSession');
+			// 不是任何一版默认的值 = 人自己设的，不许动
+			assertEqual(migrationOf({ humanFirstMs: 10000 }).drop.length, 0, '自设值不能动');
+			// 已经迁过的不再重复
+			assertEqual(migrationOf({ defaultsVersion: DEFAULTS_VERSION, humanFirstMs: 8000 }), null, '迁过就跳过');
+			// 旧版本号但值已经变了：只补版本号
+			const touched = migrationOf({ defaultsVersion: 1, humanFirstMs: 10000 });
+			assertEqual(touched.drop.length, 0);
+			assertEqual(touched.version, DEFAULTS_VERSION);
+		},
+	},
+	{
+		name: 'store: 迁移之后真实生效（读盘 → 丢掉旧默认 → 落回新值）',
+		async fn() {
+			// The migration must survive a restart: if it only lived in memory it would run again on
+			// the next start, and the row it fixed would come back reading as a deliberate choice.
+			const root = await freshRoot('store-migrate');
+			writeFileSync(join(root, 'settings.json'), JSON.stringify({ humanFirstMs: 8000, panelLocale: 'zh-cn' }));
+			const store = await createStore({ root });
+			// 先让它加载一次（迁移发生在加载里），再读快照
+			await store.writeSettings({});
+			const settings = store.settingsSnapshot();
+			assertEqual(settings.humanFirstMs, DEFAULT_SETTINGS.humanFirstMs, '旧默认被换成新的');
+			assertEqual(settings.panelLocale, 'zh-cn', '普通设置不许动');
+			// 已经写回盘上：再读一次不会又变
+			const again = JSON.parse(readFileSync(join(root, 'settings.json'), 'utf8'));
+			assertEqual(again.defaultsVersion, DEFAULTS_VERSION, '版本号已落盘');
 		},
 	},
 ];

@@ -8,6 +8,7 @@ import { builtinRules } from './builtinRules.js';
 import { disableWorkspaceRules, enableWorkspaceRules, readRuleFile, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
 import { parseRules } from './rules.js';
 import { redactText } from './evidence.js';
+import { DEFAULTS_VERSION, DEFAULT_SETTINGS } from './store.js';
 import { computeDiff } from './diff.js';
 import { splitRoute } from './store.js';
 import { replayOf, systemPromptFor } from './review.js';
@@ -462,6 +463,12 @@ export function createRoutes(deps) {
 					pending: pendingView().length,
 					store: await store.health(),
 					settings: project(settings()),
+					// The single source of truth for every default. The client used to keep its own copy
+					// for "restore default" and the changed-dot, and it drifted: it still said
+					// maxEntriesPerSession 2000 and humanFirstMs 8000 after both changed server-side, so
+					// "restore default" restored values that were never the default (2026-12-05).
+					defaults: { ...DEFAULT_SETTINGS },
+					defaultsVersion: DEFAULTS_VERSION,
 				});
 			}, ['GET', 'HEAD']),
 		},

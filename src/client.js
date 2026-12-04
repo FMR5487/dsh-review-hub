@@ -3142,6 +3142,9 @@ window.__ModuleLoader__.load({
         const body = await api('/config');
         if (isPlainObject(body)) {
           store.config = body;
+          // The advanced card's "restore default" and changed-dot read this; it is the server's
+          // table, so the two can no longer disagree.
+          setDefaults(body.defaults);
           notify();
         }
       } catch (error) {
@@ -5741,34 +5744,22 @@ window.__ModuleLoader__.load({
     const AGENT_KINDS = ['default', 'subagent', 'scheduled', 'task_board', 'unknown'];
 
     // Defaults for the advanced card, mirrored from store.js DEFAULT_SETTINGS (the server is
-    // the source of truth; this copy only powers "restore default" and the per-group dot).
-    const ADVANCED_DEFAULTS = Object.freeze({
-      pollMs: 1000,
-      maxEntriesPerSession: 2000,
-      humanFirstMs: 8000,
-      reviewTimeoutMs: 16000,
-      aiCacheTtlMs: 600000,
-      aiReasonChars: 80,
-      clearEnabled: false,
-      promptAppend: '',
-      aiToolBrief: true,
-      aiContextEnabled: false,
-      aiEnvEnabled: true,
-      aiNotifyHandover: false,
-      notifyAiAsk: false,
-      aiContextTurns: 2,
-      aiContextTokens: 1500,
-      reviewerLocale: '',
-      aiBudgetPerTurn: 20,
-      aiBreakerFails: 3,
-      aiTools: [],
-      aiToolsDeny: [],
-      credentialExemptPaths: [],
-      snapshotRetentionDays: 0,
-      debugHeaders: false,
-      debugReview: false,
-      strictVerdict: false,
-    });
+    // The defaults come from the server, which owns the only copy.
+    //
+    // This used to be a hand-kept mirror here, and it drifted: it still said
+    // maxEntriesPerSession 2000 and humanFirstMs 8000 long after both changed, so "restore default"
+    // restored two values that were never the default (2026-12-05). A copy that has to be kept in
+    // step by discipline is a copy that will fall behind; the wire removes the discipline.
+    let SERVER_DEFAULTS = Object.freeze({});
+    /** Replace the received default table (called whenever /config lands). */
+    function setDefaults(table) {
+      if (table === null || typeof table !== 'object' || Array.isArray(table) === true) return;
+      SERVER_DEFAULTS = Object.freeze({ ...table });
+    }
+    /** The default for one advanced field; undefined means the server has not said yet. */
+    function defaultOf(field) {
+      return Object.prototype.hasOwnProperty.call(SERVER_DEFAULTS, field) ? SERVER_DEFAULTS[field] : undefined;
+    }
     const ADVANCED_GROUP_FIELDS = Object.freeze({
       rhythm: ['maxEntriesPerSession', 'humanFirstMs', 'reviewTimeoutMs', 'aiCacheTtlMs', 'aiReasonChars', 'clearEnabled'],
       prompt: ['promptAppend', 'reviewerLocale'],
@@ -5990,6 +5981,9 @@ window.__ModuleLoader__.load({
         let alive = true;
         api('/config').then(function (body) {
           if (alive === false || isPlainObject(body) === false) return;
+          // Before the first paint: `changed()` compares against these, and an empty table would
+          // hide every reset button until the next poll.
+          setDefaults(body.defaults);
           setDraft(body);
         }).catch(function () {
           if (alive === true) setStatus('failed');
@@ -6123,9 +6117,12 @@ window.__ModuleLoader__.load({
         const body = open === true ? h('div', { key: key + '-body', className: 'ah-group-body' }, children) : null;
         return [head, body];
       };
+      // A field whose default the server has not sent yet is "not changed": claiming a change
+      // against an unknown baseline would put a reset button on rows nobody touched.
       const changed = function (field) {
-        if (ADVANCED_DEFAULTS[field] === undefined) return false;
-        return JSON.stringify(draft[field] === undefined ? null : draft[field]) !== JSON.stringify(ADVANCED_DEFAULTS[field]);
+        const base = defaultOf(field);
+        if (base === undefined) return false;
+        return JSON.stringify(draft[field] === undefined ? null : draft[field]) !== JSON.stringify(base);
       };
       const resetButton = function (field) {
         if (changed(field) !== true) return null;
@@ -6134,7 +6131,7 @@ window.__ModuleLoader__.load({
           key: field + '-reset',
           className: 'ah-reset-btn',
           title: t('config.reset'),
-          onClick: function () { change(field, ADVANCED_DEFAULTS[field]); },
+          onClick: function () { change(field, defaultOf(field)); },
         }, '↺');
       };
       // Long text needs the whole row: squeezed into a label/control pair it showed three
