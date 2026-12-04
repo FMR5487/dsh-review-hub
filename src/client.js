@@ -73,8 +73,10 @@ window.__ModuleLoader__.load({
       'chip.cancelled': '已取消',
       'chip.fallback': '不可用',
       'chip.fallbackUnanswered': '没人应答',
+      'chip.fallbackCancelled': '链路出错 · 助手无应答',
       'chip.fallbackThrew': '链路出错',
       'row.chainThrew': '链路抛错',
+      'row.chainNoAnswer': '助手无应答（宿主取消了这次请求）',
       'chip.external': '外部裁决',
       'memory.progress': '记忆 {count}/{threshold} 次',
       'memory.progressLead': '记忆',
@@ -474,8 +476,10 @@ window.__ModuleLoader__.load({
       'chip.cancelled': 'Cancelled',
       'chip.fallback': 'Unavailable',
       'chip.fallbackUnanswered': 'No one answered',
+      'chip.fallbackCancelled': 'Chain failed · the agent never answered',
       'chip.fallbackThrew': 'Chain failed',
       'row.chainThrew': 'The chain threw',
+      'row.chainNoAnswer': 'The agent never answered (the host cancelled the request)',
       'chip.external': 'External',
       'memory.progress': 'memory {count}/{threshold}',
       'memory.progressLead': 'memory',
@@ -1197,9 +1201,13 @@ window.__ModuleLoader__.load({
       // Two sheets, the way the host draws it: the back one only shows its corner.
       copy: 'M7.4 6.4V4.7A1.7 1.7 0 0 1 9.1 3h5.2A1.7 1.7 0 0 1 16 4.7v5.2a1.7 1.7 0 0 1-1.7 1.7h-1.7M4 9.2a1.7 1.7 0 0 1 1.7-1.7h5.1A1.7 1.7 0 0 1 12.5 9.2v5.1A1.7 1.7 0 0 1 10.8 16H5.7A1.7 1.7 0 0 1 4 14.3z',
       close: 'M6 6l8 8M14 6l-8 8',
-      // A globe for "translate": the two meridians read as a language swap without needing a word,
-      // and a "文/A" glyph would be cut off at this size.
-      translate: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.4 3.8 5.6 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.6-3.8-9S9.5 5.4 12 3z',
+      // Two labels joined by a bent line: 中 top-left, EN bottom-right. Drawn rather than set in
+      // text so it matches the other icons' stroke weight, and so the two halves stay legible at
+      // 14px — a single "中/EN" string at that size became a grey smudge.
+      // 中 top-left, three text bars bottom-right, joined by a step with two right angles.
+      // Drawn as strokes so it matches the other icons; the two halves are separate shapes rather
+      // than a "中/EN" string, which at 14px collapsed into a grey smudge.
+      translate: 'M10.6 3.2H14.8V11.2',
       // Four bars of uneven length: "statistics", not "settings".
       stats: 'M4.5 17V8.5M8.5 17V3.5M12.5 17V10.5M16.5 17V5.5',
       chevronDown: 'M5.5 8.2l4.5 4.6 4.5-4.6',
@@ -1236,7 +1244,31 @@ window.__ModuleLoader__.load({
         strokeLinejoin: 'round',
         'aria-hidden': 'true',
         focusable: 'false',
-      }, h('path', { d: ICON_PATHS[name] || ICON_PATHS.close }));
+      }, iconBodyOf(name));
+    }
+
+    /**
+     * The shapes inside an icon. Almost all of them are one path; the language toggle is two
+     * letters joined by a step, and 中 has to be set as text because no stroke drawing of it
+     * survives at 14px — a hand-drawn glyph collapsed into a solid blob the first time.
+     */
+    function iconBodyOf(name) {
+      if (name !== 'translate') {
+        return h('path', { key: 'p', d: ICON_PATHS[name] || ICON_PATHS.close });
+      }
+      return [
+        h('path', { key: 'step', d: ICON_PATHS.translate }),
+        h('text', {
+          key: 'zh',
+          x: 1.2, y: 10.6, fontSize: 10.4, fill: 'currentColor', stroke: 'none',
+          fontFamily: 'Microsoft YaHei, SimHei, sans-serif',
+        }, '中'),
+        h('text', {
+          key: 'en',
+          x: 10.8, y: 19.4, fontSize: 6.6, fill: 'currentColor', stroke: 'none',
+          fontFamily: 'Arial, Helvetica, sans-serif', fontWeight: '600',
+        }, 'EN'),
+      ];
     }
 
     /** Icon-only control: the label lives in title/aria, never in the pixels. */
@@ -1473,10 +1505,28 @@ window.__ModuleLoader__.load({
       // The raw text goes into the details, not into the chip: `chain-threw: typert gateway:`
       // is a diagnostic for whoever debugs the plugin, and a chip that shows it reads as if the
       // approval failed for a reason the human can act on.
-      if (cause === 'threw') return { text: t('chip.fallbackThrew'), pre: '' };
-      // Rows written before `fallbackCause` existed: `note` is the only evidence there is.
-      if (note !== '') return { text: t('chip.fallbackThrew'), pre: '' };
+      //
+      // One cause is worth naming in the chip. `Remote event was cancelled` means nobody answered
+      // and the host gave up on the request — measured on this machine at decisionMs 119011, two
+      // minutes of waiting — so the honest label is "nobody answered", not "the chain failed".
+      // Everything else stays generic: a chain that threw for its own reasons is not the same
+      // event, and calling it "nobody answered" would blame the person for a plugin bug.
+      if (cause === 'threw' || note !== '') {
+        return { text: cancelledNote(note) === true ? t('chip.fallbackCancelled') : t('chip.fallbackThrew'), pre: '' };
+      }
       return { text: t('chip.fallback'), pre: '' };
+    }
+
+    /**
+     * Was this chain error the host cancelling an unanswered request?
+     *
+     * The gateway reports a cancelled remote event, which is what happens when an approval sits
+     * until the host gives up. Matched on the word rather than the full sentence: the message
+     * comes from the host, may be reworded, and either spelling of cancel appears in the wild.
+     */
+    function cancelledNote(note) {
+      const text = String(note === undefined || note === null ? '' : note).toLowerCase();
+      return text.indexOf('cancelled') >= 0 || text.indexOf('canceled') >= 0;
     }
     /** The file this approval touches and how many human approvals it has, if known. */
     function fileCountOf(entry) {
@@ -1813,7 +1863,8 @@ window.__ModuleLoader__.load({
       // The chain threw: the only truth the row has is a diagnostic, and it belongs in the detail
       // under its own label. Without this it fell through to `own` and read as someone's reason.
       if (typeof entry.note === 'string' && entry.note.startsWith('chain-threw:') === true) {
-        return { own: own, ai: entry.note.slice('chain-threw:'.length).trim(), label: 'row.chainThrew', risk: risk };
+        const cancelled = cancelledNote(entry.note) === true;
+        return { own: own, ai: entry.note.slice('chain-threw:'.length).trim(), label: cancelled ? 'row.chainNoAnswer' : 'row.chainThrew', risk: risk };
       }
       if (ai === '' || ai === own) return { own: own !== '' ? own : ai, ai: '', label: '', risk: '' };
       if (aiEscalated(entry) === true) return { own: own, ai: ai, label: 'row.aiReject', risk: risk };

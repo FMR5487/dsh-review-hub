@@ -252,7 +252,11 @@ export const cases = [
 			// 原文 `chain-threw: typert gateway: Remote event was cancelled` 就这么糊在用户脸上。
 			const chipBag = mod.__test;
 			const threw = chipBag.chipOf({ decidedBy: 'fallback', outcome: 'unavailable', note: 'chain-threw: typert gateway: Remote event was cancelled' }, (k) => k);
-			assertEqual(threw.text, 'chip.fallbackThrew', 'chip 说链路出错');
+			// 宿主取消 = 没人应答。这两件事在台账里都是 chain-threw，但对着人的说法不同：
+			// `Remote event was cancelled` 是本机实测 decisionMs 119011 之后宿主放弃的那次。
+			assertEqual(threw.text, 'chip.fallbackCancelled', '取消要说助手无应答');
+			const other = chipBag.chipOf({ decidedBy: 'fallback', outcome: 'unavailable', note: 'chain-threw: boom' }, (k) => k);
+			assertEqual(other.text, 'chip.fallbackThrew', '其他链路错误不说成无应答');
 			assertEqual(threw.pre, '', 'chip 上不带原文');
 			const unanswered = chipBag.chipOf({ decidedBy: 'fallback', outcome: 'unavailable', fallbackCause: 'unanswered' }, (k) => k);
 			assertEqual(unanswered.text, 'chip.fallbackUnanswered', '没人应答单独一句');
