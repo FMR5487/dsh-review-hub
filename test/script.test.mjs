@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
-import { scanScript, digestOf, scriptArgumentsOf, runsOpaqueCode, languageOf, packageScriptOf, packageScriptNameOf, SCRIPT_MAX_BYTES } from '../src/script.js';
+import { scanScript, digestOf, scriptArgumentsOf, runsOpaqueCode, languageOf, packageScriptOf, packageScriptNameOf, pythonModuleOf, pythonModulePath, scriptsInCommand, bareScriptsOf, SCRIPT_MAX_BYTES } from '../src/script.js';
 import { codeSpansOf } from '../src/policy.js';
 
 const js = (code) => scanScript(code, { language: 'js' });
@@ -274,6 +274,52 @@ export const cases = [
 			// `npm run` with no argument lists the scripts; it runs nothing.
 			assertEqual(packageScriptNameOf('npm run'), '');
 			assertEqual(packageScriptNameOf('node app.js'), '');
+		},
+	},
+	{
+		name: 'script: cmd /c 展开一层，裸脚本文件按扩展名认',
+		fn() {
+			// `cmd /c build.bat` names no interpreter: the file is run by association, so only the
+			// extension says it is a script. A .bat is text and reads like shell.
+			assertEqual(scriptsInCommand('cmd /c build.bat', 'C:/w')[0].name, 'build.bat');
+			assertEqual(scriptsInCommand('cmd.exe /c run.ps1', 'C:/w')[0].name, 'run.ps1');
+			// The command line inside a command line is unwrapped, not just matched.
+			assertEqual(scriptsInCommand('cmd /c "node x.js"', 'C:/w')[0].name, 'x.js');
+			assertEqual(bareScriptsOf('./deploy.sh')[0], './deploy.sh');
+			assertEqual(bareScriptsOf('echo hello').length, 0, '没有扩展名就不是脚本');
+		},
+	},
+	{
+		name: 'script: python -m 只认工作目录里的包，第三方不去猜',
+		fn() {
+			// A module in the working directory is `<cwd>/<pkg>/__main__.py`, one stat away. A
+			// third-party one would need Python's import machinery to locate, and guessing reads the
+			// wrong file — worse than saying nothing.
+			assertEqual(pythonModuleOf('python -m mypkg'), 'mypkg');
+			assertEqual(pythonModuleOf('python3 -m mypkg.sub'), 'mypkg.sub');
+			assertEqual(pythonModulePath('C:/w', 'mypkg'), 'C:/w/mypkg/__main__.py');
+			assertEqual(pythonModulePath('C:/w', 'mypkg.sub'), 'C:/w/mypkg/sub/__main__.py');
+			assertEqual(pythonModuleOf('python script.py'), '', '-m 才算模块');
+			assertEqual(pythonModuleOf('python -c "x"'), '', '-c 是内联源码');
+			assertEqual(pythonModulePath('C:/w', '../etc'), '', '不是模块名的就不拼');
+		},
+	},
+	{
+		name: 'script: Python 的删除动词是 L0（shutil.rmtree 曾经完全看不见）',
+		fn() {
+			// Every pattern in the delete rule was a shell or JavaScript shape, so the most common
+			// destructive call in Python matched nothing: no L0, no reviewer, straight to memory.
+			for (const code of [
+				'shutil.rmtree("/")',
+				'os.remove("x")',
+				'os.unlink("x")',
+				'os.rmdir("x")',
+				'Path("x").unlink()',
+			]) {
+				assertTrue(scanScript(code, { language: 'py' }).dangerHits.length > 0, '要命中: ' + code);
+			}
+			// A mention is still a mention.
+			assertEqual(scanScript('# shutil.rmtree("/")', { language: 'py' }).dangerHits.length, 0);
 		},
 	},
 ];

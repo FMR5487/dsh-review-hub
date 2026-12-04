@@ -184,6 +184,11 @@ const DELETE = [
 	// statement-boundary anchor above cannot see it (a quote precedes `fs.`). Never relaxed: inline
 	// eval can do anything, so the whole command is a human's.
 	JS_EVAL_DELETE,
+	// Python's own deletion verbs, invisible until 2026-12-04: every pattern above is a shell or
+	// JavaScript shape, and `shutil.rmtree('/')` matched none of them — the most common destructive
+	// call in Python walked straight through. `os.remove` / `os.unlink` / `rmtree` are the three
+	// that matter; `Path.unlink()` is the same act spelled with a method call.
+	/\b(?:shutil\s*\.\s*rmtree|os\s*\.\s*(?:remove|unlink|rmdir)|Path\s*\([^)]*\)\s*\.\s*unlink)\s*\(/i,
 ];
 
 /**

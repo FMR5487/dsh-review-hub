@@ -21,7 +21,7 @@ import { createRequire } from 'node:module';
 import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute } from './store.js';
 import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isSecretLike, isUnjudgedTool, toolsPolicyOf } from './policy.js';
-import { SCRIPT_MAX_BYTES, digestOf, languageOf, packageScriptNameOf, packageScriptOf, runsOpaqueCode, scanScript, scriptsInCommand } from './script.js';
+import { SCRIPT_MAX_BYTES, digestOf, languageOf, packageScriptNameOf, packageScriptOf, pythonModuleOf, pythonModulePath, runsOpaqueCode, scanScript, scriptsInCommand } from './script.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES, builtinRules } from './builtinRules.js';
 import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
@@ -346,6 +346,17 @@ function scriptPathsOf(argsText, cwd) {
 	const shell = typeof payload.command === 'string' ? payload.command : '';
 	if (shell === '') return [];
 	const base = typeof cwd === 'string' ? cwd : '';
+	// `python -m pkg` names a module. A package sitting in the working directory is one stat away
+	// (`<cwd>/pkg/__main__.py`); a third-party one would need Python's own import machinery to
+	// find, and guessing at that reads the wrong file — so it stays an opaque runner.
+	const moduleName = pythonModuleOf(shell);
+	if (moduleName !== '') {
+		const entry = pythonModulePath(base, moduleName);
+		if (entry !== '') {
+			const resolved = readPythonModule(entry, moduleName);
+			if (resolved !== undefined) return [resolved];
+		}
+	}
 	// `npm run build` names a script, not a file. Resolving it through package.json turns "runs
 	// something nobody can see" into a command the normal reader can judge — and one level of
 	// forwarding is followed, because `"prod": "npm run build:prod"` is how these are written.
@@ -408,6 +419,25 @@ function readPackageScript(pkgPath, scriptName) {
 		language: 'shell',
 		bytes: found.command.length,
 	};
+}
+/**
+ * A local Python package's `__main__.py`, read like any other script.
+ *
+ * Returns undefined when the file is not there, which keeps the call an opaque runner: a package
+ * this cannot find is a package this cannot vouch for.
+ */
+function readPythonModule(entryPath, moduleName) {
+	let text = '';
+	let bytes = 0;
+	try {
+		const info = statSync(entryPath);
+		if (info.isFile() !== true || info.size > SCRIPT_MAX_BYTES) return undefined;
+		bytes = info.size;
+		text = readFileSync(entryPath, 'utf8');
+	} catch {
+		return undefined;
+	}
+	return { path: entryPath, name: 'python -m ' + moduleName, script: text, bytes, language: 'py' };
 }
 /** Read one script within every limit, and say why when it cannot be read. */
 function readOneScript(entry) {

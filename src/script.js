@@ -643,6 +643,79 @@ export function scriptArgumentsOf(command) {
 	return out;
 }
 
+
+/**
+ * `cmd /c build.bat` and `cmd /c "..."`.
+ *
+ * The .bat branch is a plain miss — a batch file is text and reads like shell. The second form is
+ * a command line inside a command line, and that one is worth unwrapping for the same reason a
+ * quoted script is: it is the same text, one level down.
+ */
+const CMD_CALL = /\b(?:cmd(?:\.exe)?|command(?:\.com)?)\s+\/c\s+(.+)$/i;
+
+/**
+ * `python -m pkg` — a module, not a path.
+ *
+ * Whether this can be read depends entirely on the name. A module in the working directory is
+ * `<cwd>/<pkg>/__main__.py`, one stat away. A third-party one lives somewhere in `sys.path` —
+ * site-packages, a virtualenv, a namespace package — and resolving that means reimplementing
+ * Python's import machinery. Guessing wrong there reads a different file, which is worse than
+ * saying nothing.
+ */
+const PY_MODULE = /\b(?:python3?|py)(?:\.exe)?\s+-m\s+([A-Za-z_][\w.]*)/i;
+
+/** The module a `python -m` call names, or '' when there is none. */
+export function pythonModuleOf(command) {
+	const match = PY_MODULE.exec(String(command === undefined || command === null ? '' : command));
+	return match === null ? '' : match[1];
+}
+
+/**
+ * Where a local package's entry point would be, given the module name.
+ *
+ * `pkg` → `<cwd>/pkg/__main__.py`; `pkg.sub` → `<cwd>/pkg/sub/__main__.py`. Only a same-directory
+ * package is offered, because that is the one this plugin can be sure about.
+ */
+export function pythonModulePath(cwd, moduleName) {
+	const name = String(moduleName === undefined || moduleName === null ? '' : moduleName);
+	// A dotted path can be a package or a function inside one; only the package form has a
+	// __main__, so the last segment is the module itself and the rest are directories.
+	if (/^[A-Za-z_][\w.]*$/.test(name) === false) return '';
+	const parts = name.split('.');
+	const base = String(cwd === undefined || cwd === null ? '' : cwd);
+	if (base === '') return '';
+	return joinParts(base, parts.concat('__main__.py'));
+}
+
+/** Join path segments without importing a path module into this file's hot path. */
+function joinParts(base, parts) {
+	const sep = base.indexOf('\\') >= 0 ? '\\' : '/';
+	const head = base.replace(/[\\/]+$/, '');
+	return head + sep + parts.join(sep);
+}
+
+/**
+ * A script file named on its own: `cmd /c build.bat`, `./deploy.sh`, `powershell x.ps1`.
+ *
+ * The matcher above needs an interpreter name; a batch file is run by its own association, so
+ * nothing in the line says "interpreter". Matched on the extension instead, which is the only
+ * signal the command line gives.
+ */
+const BARE_SCRIPT = /(?:^|[\s"'])([\w.\/-]+\.(?:bat|cmd|ps1|sh|bash|zsh|py|rb|pl|php))(?=$|[\s"'])/gi;
+
+/** Script files named without an interpreter in front of them. */
+export function bareScriptsOf(command) {
+	const text = String(command === undefined || command === null ? '' : command);
+	const pattern = new RegExp(BARE_SCRIPT.source, 'gi');
+	const out = [];
+	let match;
+	while ((match = pattern.exec(text)) !== null) {
+		const name = match[1];
+		// `node x.js` is already handled by the interpreter path; this is only for the bare form.
+		if (out.includes(name) === false) out.push(name);
+	}
+	return out;
+}
 /** How to scan a script: only JavaScript gets the literal scanner, everything else is text. */
 export function languageOf(name) {
 	const text = String(name);
@@ -680,7 +753,24 @@ export function scriptsInCommand(command, base) {
 			if (target !== '' && target.startsWith('$') === false && target.startsWith('`') === false) dir = target;
 			continue;
 		}
+		// `cmd /c build.bat` hides the real command one level down. Unwrapped before the interpreter
+		// matcher runs, so the .bat is read like any other shell file.
+		const called = CMD_CALL.exec(statement);
+		if (called !== null) {
+			const inner = called[1].trim().replace(/^["']|["']$/g, '');
+			if (inner !== '') {
+				for (const name of scriptArgumentsOf(inner)) out.push({ name, dir });
+				for (const name of bareScriptsOf(inner)) {
+					if (out.some((item) => item.name === name) === false) out.push({ name, dir });
+				}
+				continue;
+			}
+		}
 		for (const name of scriptArgumentsOf(statement)) out.push({ name, dir });
+		// A script run by association rather than by an interpreter.
+		for (const name of bareScriptsOf(statement)) {
+			if (out.some((item) => item.name === name) === false) out.push({ name, dir });
+		}
 	}
 	return out;
 }
