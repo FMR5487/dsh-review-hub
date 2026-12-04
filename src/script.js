@@ -118,6 +118,33 @@ function handsToExecutor(text, stringStart) {
 	if (/(?:^|[\s\[,'"`])(-c|-Command|\/c)(?:[\s\],'"`]|$)/i.test(call) === true) return true;
 	return false;
 }
+/**
+ * Commands that clearly run *something* but name no file this plugin can open.
+ *
+ * `npm run build` runs whatever package.json says; `npm test` the same; `python -m pytest` loads a
+ * module by name. None of them can be read, and all of them deserve the reviewer knowing that the
+ * code behind them was not seen — which is a different statement from "this command runs nothing".
+ *
+ * Kept as a list of shapes rather than "anything with run in it": a false positive here costs the
+ * reviewer a phrase, a false negative costs it the knowledge that code exists.
+ */
+const OPAQUE_RUNNERS = [
+	/\b(?:npm|pnpm|yarn|bun)\s+(?:run|run-script|test|start|exec)\b/i,
+	/\b(?:cmd|command)\s+\/c\b/i,
+	/\b(?:python3?|py)\s+-m\b/i,
+	/\b(?:java|dotnet|go|cargo|make|gradle|mvn|docker)\b/i,
+];
+
+/** Does this command line run code whose contents this plugin cannot read? */
+export function runsOpaqueCode(command) {
+	const text = String(command === undefined || command === null ? '' : command);
+	if (text === '') return false;
+	for (const pattern of OPAQUE_RUNNERS) {
+		if (pattern.test(text) === true) return true;
+	}
+	return false;
+}
+
 /** One line, trimmed, with tabs folded — the digest quotes it verbatim otherwise. */
 function lineAt(lines, index) {
 	const text = String(lines[index] ?? '').trim();
@@ -361,7 +388,19 @@ export function digestOf(scan, file = {}) {
 }
 
 /** Interpreter calls whose next word is a file this call will run. */
-const SCRIPT_RUNNERS = /\b(node|nodejs|deno|bun|tsx|ts-node|python3|python|py|ruby|perl|php|pwsh|powershell|bash|sh|zsh)\b/g;
+//
+// The extension is optional on purpose: `powershell.exe -File x.ps1` is how a Windows caller spells
+// the same interpreter, and a word-boundary match read `.exe` as the script name.
+const SCRIPT_RUNNERS = /\b(node|nodejs|deno|bun|tsx|ts-node|python3|python|py|ruby|perl|php|pwsh|powershell|bash|sh|zsh)(?:\.exe)?\b/g;
+
+/**
+ * Package-manager verbs that run a script file.
+ *
+ * `npm run build` was a total blind spot: nothing in the command names a file, the file is looked up
+ * in package.json at run time, and the reviewer saw a command that reads like a build. Only the
+ * `npm exec` / `npx` form takes a path directly, so only that form can be read.
+ */
+const PACKAGE_RUNNERS = /\b(?:npx|pnpm\s+exec|yarn\s+exec|npm\s+exec|bunx)\s+/g;
 /**
  * Interpreter flags whose value is the *next* word, so that word is not the script.
  *
@@ -384,6 +423,7 @@ export function scriptArgumentsOf(command) {
 	const text = String(command);
 	const out = [];
 	const pattern = new RegExp(SCRIPT_RUNNERS.source, 'g');
+	const packages = new RegExp(PACKAGE_RUNNERS.source, 'g');
 	let match;
 	while ((match = pattern.exec(text)) !== null) {
 		// Everything up to the next shell separator belongs to this interpreter. The cursor then
@@ -398,6 +438,10 @@ export function scriptArgumentsOf(command) {
 			const flag = words[at].split('=')[0];
 			at += FLAGS_WITH_VALUE.test(flag) === true ? 2 : 1;
 		}
+		// `npx tsx src/main.ts` — the interpreter there is `tsx`, which this loop reaches on its own
+		// iteration, so the outer matcher only has to skip `npx` itself. `npm run build` names no file
+		// at all (package.json decides), and that is reported as a script nobody read rather than
+		// guessed at.
 		const first = words[at];
 		if (first === undefined) continue;
 		// A computed target is not a path this plugin can open. `$(which node)` splits into words

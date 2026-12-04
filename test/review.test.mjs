@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
-import { parseVerdict, buildMessages, createReviewer } from '../src/review.js';
+import { parseVerdict, buildMessages, createReviewer, systemPromptFor } from '../src/review.js';
 
 const settings = (over) => Object.assign({
 	aiEnabled: true,
@@ -158,6 +158,23 @@ export const cases = [
 			assertEqual((await off.review({ sessionId: 's3', toolName: 'ops_bash' })).source, 'disabled');
 			const none = createReviewer({ getLlm: () => undefined, getSettings: () => settings() });
 			assertEqual((await none.review({ sessionId: 's4', toolName: 'ops_bash' })).source, 'unavailable');
+		},
+	},
+	{
+		name: 'review: 没看到脚本时，提示词要求「按未知代码处理」',
+		fn() {
+			// 关掉摘要时，命令行干净 + 理由充分曾经足以放行一段没人读过的代码。规则本身现在
+			// 写进系统提示，并且请求方要明确告诉模型「这次没给你看」。
+			const system = systemPromptFor({ reasonChars: 80 });
+			assertTrue(system.indexOf('Running code you cannot see') > 0, '要有这一段');
+			assertTrue(system.indexOf('Answer "ask"') > 0, '要明确要求 ask');
+			assertTrue(system.indexOf('script contents were not shown') > 0, '理由里要说明原因');
+			const off = buildMessages({ toolName: 'ops_bash', summary: 'node build.js', runsScript: true, scriptDigest: '' });
+			const text = off.messages[0].content[0].text;
+			assertTrue(text.indexOf('NOT SHOWN') > 0, '要明写没给看');
+			const on = buildMessages({ toolName: 'ops_bash', summary: 'node build.js', runsScript: true, scriptDigest: 'script contents (a.js, 2 lines):' });
+			const withDigest = on.messages[0].content[0].text;
+			assertTrue(withDigest.indexOf('NOT SHOWN') === -1, '给了摘要就不要说没给');
 		},
 	},
 ];

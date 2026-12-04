@@ -21,7 +21,7 @@ import { createRequire } from 'node:module';
 import { createStore, fileFingerprintOf, filePathOf, fingerprintOf, splitRoute } from './store.js';
 import { diffStatsFor } from './routes.js';
 import { classify, DEFAULT_TOOLS_POLICY, isSecretLike, isUnjudgedTool, toolsPolicyOf } from './policy.js';
-import { SCRIPT_MAX_BYTES, digestOf, languageOf, scanScript, scriptsInCommand } from './script.js';
+import { SCRIPT_MAX_BYTES, digestOf, languageOf, runsOpaqueCode, scanScript, scriptsInCommand } from './script.js';
 import { parseRules, matchRule, resolveRules } from './rules.js';
 import { BUILTIN_RULES, builtinRules } from './builtinRules.js';
 import { createRuleTexts, ensureExampleRuleFile, ensureGlobalRuleFile, readRuleFile, refForRule, textForRule, ruleFileFor, workspaceKeyOf } from './ruleFiles.js';
@@ -316,6 +316,16 @@ function scriptsFor(toolName, argsText, cwd) {
 	return found.slice(0, 3).map(readOneScript);
 }
 
+/** The command line of a call, or '' when it has none. */
+function shellOf(argsText) {
+	try {
+		const payload = JSON.parse(typeof argsText === 'string' ? argsText : '');
+		return payload !== null && typeof payload === 'object' && typeof payload.command === 'string' ? payload.command : '';
+	} catch {
+		return '';
+	}
+}
+
 /** The files this call will execute, as paths we can actually open. */
 function scriptPathsOf(argsText, cwd) {
 	const text = typeof argsText === 'string' ? argsText : '';
@@ -562,6 +572,7 @@ async function maybeReview(input) {
 		ctxRedactions: input.ctx?.redactions,
 		env: input.env,
 		scriptDigest: input.scriptDigest,
+		runsScript: input.runsScript === true,
 		priorApprovals: prior,
 		// The verdict cache is shared across sessions on purpose (the same operation
 		// in a new session is still the same operation); memory counts stay
@@ -724,6 +735,9 @@ async function answerer(request, next) {
 		if (settings?.scriptDigestEnabled !== false) scriptDigests.push(digestOf(scan, { name: item.name, bytes: item.bytes, runs: scan.runs }));
 	}
 	const scriptRisk = scriptHits.length === 0 ? undefined : scriptHits[0];
+	// Did this call name a script at all? Passed to the reviewer so a digest-free request can say
+	// "the code was not shown" instead of leaving the reviewer to assume there was nothing to show.
+	const runsScript = scripts.length > 0 || runsOpaqueCode(shellOf(argsText));
 	const { tier: baseTier, hardRisk, coarse, hardRiskExempt, deleteRelaxed } = classify(toolName, argsText, { toolsPolicy: toolsPolicyOf(settings), credentialExempt: settings?.credentialExemptPaths, deleteRelax: settings?.deleteRelaxEnabled !== false, scriptRisk });
 	// Two deterministic blockers, two names: L0 hard risk and L1 coarse keys.
 	// Either one means "no AI, no memory, no file switch — a human decides".
@@ -883,7 +897,7 @@ async function answerer(request, next) {
 				const cwd = workingDirectoryOf(events);
 				envGiven = cwd === '' ? '' : environmentOf(events, { root: cwd, isGit: isGitDir(cwd), argsText });
 			}
-			const review = maybeReview({ store, sessionId, toolName, agentKind, tier, tierName: tier, settings, request, evidence, fp, reason: escalation.operation, reqMode: escalation.mode, brief: settingForSession(settings, sessionId, 'aiToolBrief', 'aiToolBriefLocal') === true ? toolBriefFor(toolName) : undefined, env: envGiven, ctx: ctxGiven, scriptDigest: scriptDigests.join('\n'), signal: reviewControl.signal });
+			const review = maybeReview({ store, sessionId, toolName, agentKind, tier, tierName: tier, settings, request, evidence, fp, reason: escalation.operation, reqMode: escalation.mode, brief: settingForSession(settings, sessionId, 'aiToolBrief', 'aiToolBriefLocal') === true ? toolBriefFor(toolName) : undefined, env: envGiven, ctx: ctxGiven, scriptDigest: scriptDigests.join('\n'), runsScript, signal: reviewControl.signal });
 			let verdict;
 			let humanOutcome;
 			let handedOver = false;

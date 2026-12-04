@@ -1,5 +1,5 @@
 import { assertEqual, assertTrue } from './helpers.mjs';
-import { scanScript, digestOf, scriptArgumentsOf, SCRIPT_MAX_BYTES } from '../src/script.js';
+import { scanScript, digestOf, scriptArgumentsOf, runsOpaqueCode, SCRIPT_MAX_BYTES } from '../src/script.js';
 import { codeSpansOf } from '../src/policy.js';
 
 const js = (code) => scanScript(code, { language: 'js' });
@@ -180,6 +180,32 @@ export const cases = [
 			// Division is not a regex: `a / b` after an identifier stays ordinary code.
 			const division = codeSpansOf('const half = total / 2;');
 			assertEqual(division.length, 0, '除号不是正则');
+		},
+	},
+	{
+		name: 'script: 认得出的解释器，与读不到但确实在跑代码的命令',
+		fn() {
+			// The extension is optional: `powershell.exe -File x.ps1` used to yield `.exe` as the
+			// script name, which is why Windows callers were never read.
+			assertEqual(scriptArgumentsOf('powershell.exe -File x.ps1')[0], 'x.ps1');
+			assertEqual(scriptArgumentsOf('node.exe app.js')[0], 'app.js');
+			// Package runners: the interpreter after them is found on its own iteration.
+			assertEqual(scriptArgumentsOf('npx tsx src/main.ts')[0], 'src/main.ts');
+			assertEqual(scriptArgumentsOf('pnpm exec node scripts/x.js')[0], 'scripts/x.js');
+		},
+	},
+	{
+		name: 'script: 名字里没有文件、但确实会跑代码的命令要认出来（读不到是一种事实）',
+		fn() {
+			// `npm run build` names no path — package.json decides at run time. The reviewer must be
+			// told that code exists and was not seen, which is a different statement from "this
+			// command runs nothing".
+			for (const command of ['npm run build', 'pnpm test', 'yarn start', 'python -m pytest', 'cmd /c build.bat', 'make build', 'docker compose up']) {
+				assertEqual(runsOpaqueCode(command), true, command + ' 会跑代码');
+			}
+			for (const command of ['echo hi', 'git status', 'ls -la', 'node app.js']) {
+				assertEqual(runsOpaqueCode(command), false, command + ' 不跑代码');
+			}
 		},
 	},
 ];
