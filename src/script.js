@@ -25,7 +25,7 @@
  *   2. Failing to read is not the same as reading nothing dangerous. `unread` travels with the
  *      row so the panel and the reviewer can both see that nobody looked.
  */
-import { HARD_RISK_PATTERNS, codeSpansOf } from './policy.js';
+import { HARD_RISK_PATTERNS, codeSpansOf, spanKindAt } from './policy.js';
 
 /** One script larger than this is not read: the scan has to fit inside an approval, not delay it. */
 export const SCRIPT_MAX_BYTES = 64 * 1024;
@@ -85,6 +85,39 @@ const ENV_NAME = /\bprocess\s*\.\s*env\s*(?:\.\s*([A-Za-z_][A-Za-z0-9_]*)|\.\s*\
 /** A name that reads like a credential, used to flag env access worth naming in the digest. */
 const SECRET_NAME = /(token|secret|password|passwd|api[-_]?key|authorization|cookie|credential|private[-_]?key)/i;
 
+
+/**
+ * Function names whose string argument is a command rather than a message.
+ *
+ * Second pass of the two-pass read. The first pass finds `rm -rf /` anywhere; this decides whether
+ * the text around it *hands it to something that runs it*. Without this the reader has to choose
+ * between two wrong answers — flag every quoted string (a comment about probes becomes an alarm)
+ * or flag none of them (`exec('rm -rf /')` walks through).
+ */
+const RUNS_ITS_ARGUMENT = /\b(exec|execSync|spawn|spawnSync|execFile|execFileSync|fork|system|popen|eval|Function|setTimeout|setInterval)\s*\($/;
+
+/**
+ * Does the code immediately before this offset hand the following string to an executor?
+ *
+ * Looked up by walking back from the opening quote to the nearest `(` on the same statement, then
+ * checking what is in front of it. `spawn('bash', ['-c', 'rm -rf /'])` is the awkward case: the
+ * dangerous string is not the first argument, so the check also accepts a `-c` flag in the text
+ * between the call and the string.
+ */
+function handsToExecutor(text, stringStart) {
+	const from = Math.max(0, text.lastIndexOf('\n', stringStart - 1) + 1);
+	const before = text.slice(from, stringStart);
+	// Only the tail matters: the call that owns this string is the nearest one to its left.
+	// The trailing quote is part of `before` by construction, so strip it — otherwise the
+	// "call ends with a paren" test can never match the very case it exists for.
+	const call = before.slice(Math.max(0, before.length - 160)).replace(/\s*["'`]$/, '');
+	if (RUNS_ITS_ARGUMENT.test(call) === true) return true;
+	// A shell flag between the call and the string carries it just as well.
+	// `\b` does not match between a quote and `-`, and `['-c',` puts one there, so the flag test
+	// anchors on the quote instead of a word boundary.
+	if (/(?:^|[\s\[,'"`])(-c|-Command|\/c)(?:[\s\],'"`]|$)/i.test(call) === true) return true;
+	return false;
+}
 /** One line, trimmed, with tabs folded — the digest quotes it verbatim otherwise. */
 function lineAt(lines, index) {
 	const text = String(lines[index] ?? '').trim();
@@ -163,15 +196,26 @@ export function scanScript(code, options = {}) {
 			for (const pattern of entry.patterns) {
 				pattern.lastIndex = 0;
 				if (pattern.test(trimmed) === false) continue;
-				// A hit inside a string or a comment is a mention — but only for a class that names an
-				// *action*. The distinction does not transfer to a class that names a *target*:
-				// `"rm -rf /"` in a string is a quote, while `.env` in a string is the file about to be
-				// read. Shape already says which is which (`command` vs `path`), so it decides here too.
+				// Second pass: a hit's *location* decides whether it is a command or a mention.
+				//
+				//   code      already a command — flag it
+				//   comment   never runs — skip
+				//   string    depends on who receives it: exec/eval/spawn hand it to a shell, a variable
+				//             name does not. Flagging every quoted string turned a comment about probes
+				//             into an alarm; flagging none let `exec('rm -rf /')` walk through, and the
+				//             second of those is the failure that matters.
+				//
+				// Only for action-shaped classes. A class that names a *target* is the opposite case:
+				// `.env` in a string is the file about to be read, not a quote.
 				if (isJs === true && entry.shape === 'command') {
 					const hitAt = trimmed.search(pattern);
 					pattern.lastIndex = 0;
 					const absolute = hitAt < 0 ? lineStart : lineStart + (raw.length - raw.trimStart().length) + hitAt;
-					if (insideSpan(spans, absolute) === true) continue;
+					const kind = spanKindAt(spans, absolute);
+					// A regex literal is source, not a command: `/rm -rf \//` matches the text, it does not
+					// run it. This project writes such patterns into its own rule table.
+					if (kind === 'comment' || kind === 'regex') continue;
+					if (kind === 'string' && handsToExecutor(text, absolute) === false) continue;
 				}
 				dangerHits.push({ rule: entry.rule, label: entry.label, line: index + 1, text: lineAt(lines, index) });
 				break;

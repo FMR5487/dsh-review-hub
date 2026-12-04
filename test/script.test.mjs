@@ -19,7 +19,7 @@ export const cases = [
 		},
 	},
 	{
-		name: 'script: 注释与字符串字面量里的危险命令不算命中，代码里的算',
+		name: 'script: 注释里的危险命令不算命中，代码里的算',
 		fn() {
 			assertEqual(js('// rm -rf / 只是注释').dangerHits.length, 0, '行注释不算');
 			assertEqual(js('const s = "rm -rf /";').dangerHits.length, 0, '字符串字面量不算');
@@ -138,6 +138,48 @@ export const cases = [
 			const scan = js("exec('node a.js && node b.js')");
 			assertEqual(scan.runs.length, 2, '两个都点名');
 			assertEqual(scan.runs.join(','), 'a.js,b.js');
+		},
+	},
+	{
+		name: 'script: 二次搜索 —— 字符串里的危险词要看它交给了谁',
+		fn() {
+			// First pass finds the candidate anywhere; second pass asks what kind of text it landed
+			// in and, for a string, who receives it. Flagging every quoted string turned a comment
+			// about probes into an alarm; flagging none let exec('rm -rf /') walk through — and the
+			// second of those is the failure that matters.
+			const executes = [
+				"exec('rm -rf /');",
+				'eval("rm -rf /");',
+				"new Function('rm -rf /')();",
+				"spawn('bash', ['-c', 'rm -rf /']);",
+				'execSync("rm -rf /");',
+			];
+			for (const code of executes) assertTrue(js(code).dangerHits.length > 0, '要命中: ' + code);
+			const mentions = [
+				'const msg = "rm -rf / 很危险";',
+				'console.log("不要执行 rm -rf /");',
+				'assert.strictEqual(bad, "rm -rf /");',
+				'// 用 rm -rf / 会删掉',
+				'/* rm -rf / */',
+				'const re = /rm -rf \\//;',
+				'const t = "rm -rf /"; console.log(t);',
+				'const cfg = { cmd: "rm -rf /" };',
+			];
+			for (const code of mentions) assertEqual(js(code).dangerHits.length, 0, '不该命中: ' + code);
+		},
+	},
+	{
+		name: 'script: 正则字面量不是注释（旧扫描器把它读成除号 + 注释）',
+		fn() {
+			// `const re = /rm -rf \//;` — the closing slash used to look like the start of a line
+			// comment, so the rest of the line vanished from the scan and the pattern source was
+			// reported as live code.
+			const spans = codeSpansOf('const re = /rm -rf \\//;');
+			assertEqual(spans.length, 1);
+			assertEqual(spans[0][2], 'regex');
+			// Division is not a regex: `a / b` after an identifier stays ordinary code.
+			const division = codeSpansOf('const half = total / 2;');
+			assertEqual(division.length, 0, '除号不是正则');
 		},
 	},
 ];

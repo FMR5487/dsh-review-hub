@@ -486,6 +486,30 @@ export function codeSpansOf(code) {
 	while (i < text.length) {
 		const ch = text.charAt(i);
 		const next = text.charAt(i + 1);
+		// A regex literal, not a division and not a comment. Recognised by position (after an
+		// operator or an opening bracket) because the character alone cannot say — this is the one
+		// piece of JavaScript the scanner used to get wrong, and it showed up as "/rm -rf \\./" in
+		// source being reported as a comment and then as a live command (2026-12-03).
+		if (ch === '/' && next !== '/' && next !== '*') {
+			const prev = text.slice(Math.max(0, i - 12), i).replace(/\s+$/, '');
+			const afterOperator = prev === '' || /[=(,:;[!&|?{}]$/.test(prev) === true || /\breturn$/.test(prev) === true;
+			if (afterOperator === true) {
+				let k = i + 1;
+				let closed = false;
+				while (k < text.length) {
+					const c = text.charAt(k);
+					if (c === '\\') { k += 2; continue; }
+					if (c === '\n') break;
+					if (c === '/') { k += 1; closed = true; break; }
+					k += 1;
+				}
+				if (closed === true) {
+					spans.push([i, k, 'regex']);
+					i = k;
+					continue;
+				}
+			}
+		}
 		if (ch === '/' && next === '/') {
 			// The span starts where the comment starts. It used to be recorded *after* moving the
 			// cursor, as a zero-width pair at the newline — which no `inside` test can ever match,
@@ -493,14 +517,17 @@ export function codeSpansOf(code) {
 			// reader started asking "is this line code or comment" (2026-12-02).
 			const end = text.indexOf('\n', i);
 			const stop = end < 0 ? text.length : end;
-			spans.push([i, stop]);
+			// Tagged `comment` vs `string`: the script reader has to say *where* a dangerous word
+			// sits, and "inside a literal" and "inside a comment" are different answers ("rm -rf /"
+			// quoted in a message is prose; the same text handed to exec is a command).
+			spans.push([i, stop, 'comment']);
 			i = stop;
 			continue;
 		}
 		if (ch === '/' && next === '*') {
 			const end = text.indexOf('*/', i + 2);
 			const stop = end < 0 ? text.length : end + 2;
-			spans.push([i, stop]);
+			spans.push([i, stop, 'comment']);
 			i = stop;
 			continue;
 		}
@@ -515,13 +542,27 @@ export function codeSpansOf(code) {
 				if (ch !== '`' && c === '\n') break;
 				j += 1;
 			}
-			spans.push([i, j]);
+			spans.push([i, j, 'string']);
 			i = j;
 			continue;
 		}
 		i += 1;
 	}
 	return spans;
+}
+
+/**
+ * Where a match at `index` sits: `comment`, `string`, or `code`.
+ *
+ * Exported because the classification is the second half of a two-pass read: a pattern scan finds
+ * the candidate, and this says what kind of text it landed in. A quoted `"rm -rf /"` is prose; the
+ * same string handed to `exec(...)` is a command; an unquoted one is a command already.
+ */
+export function spanKindAt(spans, index) {
+	for (const span of spans) {
+		if (index >= span[0] && index < span[1]) return span[2] === undefined ? 'string' : span[2];
+	}
+	return 'code';
 }
 
 /** Does `index` fall inside one of those spans? */
