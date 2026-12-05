@@ -9,6 +9,9 @@ import { disableWorkspaceRules, enableWorkspaceRules, readRuleFile, ruleFileFor,
 import { parseRules } from './rules.js';
 import { redactText } from './evidence.js';
 import { DEFAULTS_VERSION, DEFAULT_SETTINGS } from './store.js';
+import { statSync, readFileSync } from 'node:fs';
+import { SCRIPT_MAX_BYTES } from './script.js';
+import { isSecretLike } from './policy.js';
 import { computeDiff } from './diff.js';
 import { splitRoute } from './store.js';
 import { replayOf, systemPromptFor } from './review.js';
@@ -24,6 +27,7 @@ export const ROUTES = Object.freeze({
 	config: ROUTE_PREFIX + '/config',
 	clear: ROUTE_PREFIX + '/clear',
 	diff: ROUTE_PREFIX + '/diff',
+	script: ROUTE_PREFIX + '/script',
 	revert: ROUTE_PREFIX + '/revert',
 	export: ROUTE_PREFIX + '/export',
 	models: ROUTE_PREFIX + '/models',
@@ -383,6 +387,68 @@ function modelView(catalog, settings, session) {
  * @param {object} deps - store, pendingView(), answererState(), version.
  * @returns {Array<{kind:'exact', path:string, handler:Function}>}
  */
+/**
+ * The script a row is about, for the sidebar viewer.
+ *
+ * Two shapes, decided by size, and the difference is stated rather than hidden:
+ *
+ *   < 64 KB   read from disk now. Cheap, and a script that small is usually unchanged.
+ *   >= 64 KB  read from disk now too, but flagged `stale` — the caller says it is the file as it
+ *             is *now*, not as it was judged.
+ *
+ * Neither branch copies the file at approval time. That was considered and rejected: a copy per
+ * approval is a temporary file per approval, and a crash leaves it behind with nobody to delete
+ * it. What the ledger keeps is the digest and the hit line, which is what the decision was made
+ * on; the viewer answers a different question ("what does this file contain") and answers it
+ * honestly as of now.
+ */
+function scriptContentOf(row) {
+	const hit = row !== null && typeof row === 'object' && row.scriptHit !== null && typeof row.scriptHit === 'object' ? row.scriptHit : null;
+	let file = hit !== null && typeof hit.file === 'string' ? hit.file : '';
+	let line = hit !== null && Number(hit.line) > 0 ? Number(hit.line) : null;
+	if (file === '') {
+		// No hit: take the first script named in the digest, so the viewer opens for a clean script
+		// too. The digest's header is `script contents (name, N lines, X KB):`.
+		const digest = typeof row?.scriptDigest === 'string' ? row.scriptDigest : '';
+		const named = /script contents \(([^,]+),/.exec(digest);
+		if (named === null) return { ok: false, reason: 'no-script' };
+		file = named[1].trim();
+	}
+	// The ledger stores the name, not the path: the approval ran in a directory the row does not
+	// record. Resolving it now would be a guess, and a guess here opens the wrong file.
+	if (/[\\/]/.test(file) === false) {
+		const where = typeof row?.workspace === 'string' && row.workspace !== '' ? row.workspace : '';
+		if (where === '') return { ok: false, reason: 'no-path' };
+		file = where.replace(/[\\/]+$/, '') + (where.indexOf('\\') >= 0 ? '\\' : '/') + file;
+	}
+	if (isSecretLike(file) === true) return { ok: false, reason: 'secret-path' };
+	let text = '';
+	let bytes = 0;
+	try {
+		const info = statSync(file);
+		if (info.isFile() !== true) return { ok: false, reason: 'not-a-file' };
+		if (info.size > SCRIPT_MAX_BYTES) return { ok: false, reason: 'too-large' };
+		bytes = info.size;
+		text = readFileSync(file, 'utf8');
+		if (text.indexOf('\u0000') >= 0) return { ok: false, reason: 'binary' };
+	} catch (error) {
+		const code = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'error';
+		return { ok: false, reason: code === 'ENOENT' ? 'missing' : 'unreadable' };
+	}
+	const lines = text.split('\n');
+	// The line the hit pointed at, but only when it still looks like the hit: the file may have
+	// moved under the approval, and a scroll to the wrong line is worse than no scroll.
+	let at = line;
+	if (at !== null && hit !== null && typeof hit.text === 'string' && hit.text.trim() !== '') {
+		const want = hit.text.trim();
+		const same = at <= lines.length && lines[at - 1].trim() === want;
+		if (same === false) {
+			const found = lines.findIndex((l) => l.trim() === want);
+			at = found >= 0 ? found + 1 : null;
+		}
+	}
+	return { ok: true, file, line: at, stale: true, truncated: false, bytes, text };
+}
 export function createRoutes(deps) {
 	const store = deps.store;
 	const probe = typeof deps.probeFile === 'string' && deps.probeFile !== '' ? createProbe(deps.probeFile) : undefined;
@@ -855,6 +921,41 @@ export function createRoutes(deps) {
 					system: replay.system,
 					user: replay.user,
 					missing: replay.missing,
+				});
+			}, ['GET', 'HEAD']),
+		},
+		{
+			kind: 'exact',
+			path: ROUTES.script,
+			handler: guard(async (req, res) => {
+				const url = urlOf(req);
+				const session = url.searchParams.get('session') ?? '';
+				const id = url.searchParams.get('id') ?? '';
+				if (session === '' || id === '') {
+					sendJson(res, 200, { ok: false, reason: 'bad-request' });
+					return;
+				}
+				const rows = (await store.query({ session, limit: 5000 })).entries;
+				const row = rows.find((item) => String(item.id) === id);
+				if (row === undefined) {
+					sendJson(res, 200, { ok: false, reason: 'no-row' });
+					return;
+				}
+				const found = scriptContentOf(row);
+				if (found.ok !== true) {
+					sendJson(res, 200, { ok: false, reason: found.reason });
+					return;
+				}
+				sendJson(res, 200, {
+					ok: true,
+					file: found.file,
+					// The line that tripped L0, so the panel can scroll to it. Null when nothing did.
+					line: found.line,
+					// `live` means the text was read from disk just now: the file may have changed since
+					// the approval, and the panel says so rather than pretending this is what was judged.
+					stale: found.stale,
+					truncated: found.truncated,
+					text: found.text,
 				});
 			}, ['GET', 'HEAD']),
 		},

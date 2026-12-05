@@ -1,4 +1,6 @@
 import { assertEqual, assertTrue, callRoute, freshRoot } from './helpers.mjs';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isTrusted } from '../src/routes.js';
 import { createStore } from '../src/store.js';
 import { createRoutes, ROUTES } from '../src/routes.js';
@@ -373,6 +375,50 @@ export const cases = [
 			assertEqual(bad.status, 200, 'catalog 抛错也不 500');
 			assertEqual(bad.json.providers.length, 0);
 			assertEqual(bad.json.fetchedAt, 0);
+		},
+	},
+	{
+		name: '/script：读盘显示内容，并标明这是现在的内容',
+		async fn() {
+			// 侧栏要显示「准备运行的那份」。台账只存摘要和命中行，所以内容只能现在读盘——
+			// 文件可能已经改过，行号可能对不上，对不上就必须自己按原文找回。
+			const ws = await freshRoot('route-script-ws');
+			writeFileSync(join(ws, 'danger.js'), 'const a = 1;\nconst b = 2;\nfs.rmSync("/x");\n');
+			const { store, byPath } = await harness('routes-script');
+			await store.record(row({ id: 's1x', workspace: ws, scriptHit: { file: 'danger.js', line: 3, rule: 'delete', text: 'fs.rmSync("/x");' } }));
+			const out = await callRoute(byPath.get(ROUTES.script), { url: ROUTES.script + '?session=s1&id=s1x' });
+			assertEqual(out.json.ok, true, '读到了');
+			assertEqual(out.json.line, 3, '行号对得上就用它');
+			assertEqual(out.json.stale, true, '必须标明这是现在的内容');
+			assertEqual(out.json.text.indexOf('fs.rmSync') > 0, true, '正文在里面');
+		},
+	},
+	{
+		name: '/script：文件在审批后多了两行，按命中行原文找回真实行号',
+		async fn() {
+			// 相信存下来的行号会滚到错的那一行，比不滚更糟。
+			const ws = await freshRoot('route-script2-ws');
+			writeFileSync(join(ws, 'danger.js'), '// new\n// lines\nconst a = 1;\nfs.rmSync("/x");\n');
+			const { store, byPath } = await harness('routes-script2');
+			await store.record(row({ id: 's2x', workspace: ws, scriptHit: { file: 'danger.js', line: 3, rule: 'delete', text: 'fs.rmSync("/x");' } }));
+			const out = await callRoute(byPath.get(ROUTES.script), { url: ROUTES.script + '?session=s1&id=s2x' });
+			assertEqual(out.json.ok, true);
+			assertEqual(out.json.line, 4, '按原文找回真实行号');
+		},
+	},
+	{
+		name: '/script：读不到时说明是哪一种，不假装空白',
+		async fn() {
+			const ws = await freshRoot('route-script3-ws');
+			const { store, byPath } = await harness('routes-script3');
+			await store.record(row({ id: 's3x', workspace: ws, scriptHit: { file: 'gone.js', line: 1, rule: 'delete', text: 'x' } }));
+			const out = await callRoute(byPath.get(ROUTES.script), { url: ROUTES.script + '?session=s1&id=s3x' });
+			assertEqual(out.json.ok, false);
+			assertEqual(out.json.reason, 'missing', '文件没了就是没了');
+			// 凭据路径永远不读，哪怕它就在那里
+			await store.record(row({ id: 's4x', workspace: ws, scriptHit: { file: '.env', line: 1, rule: 'credentials', text: 'X=1' } }));
+			const secret = await callRoute(byPath.get(ROUTES.script), { url: ROUTES.script + '?session=s1&id=s4x' });
+			assertEqual(secret.json.reason, 'secret-path', '凭据路径不读');
 		},
 	},
 ];

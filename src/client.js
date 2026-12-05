@@ -246,6 +246,14 @@ window.__ModuleLoader__.load({
       'search.more': '只显示前 {n} 条',
       'prompt.open': '查看提示词',
       'prompt.translate': '翻成中文看',
+      'script.tabTitle': '脚本',
+      'script.none': '还没有打开脚本。点提示卡上的图标查看。',
+      'script.loading': '正在读取…',
+      'script.hitLine': '第 {line} 行命中 L0',
+      'script.stale': '这是文件现在的样子，不是审批时的样子',
+      'script.noScript': '这条审批没有运行脚本',
+      'script.noPath': '台账没记下脚本在哪，读不了',
+      'script.failed': '读取失败',
       'prompt.translateBack': '看回英文原文',
       'prompt.tabTitle': '明镜 · 提示词',
       'prompt.system': '系统提示（system）',
@@ -649,6 +657,14 @@ window.__ModuleLoader__.load({
       'search.more': 'showing the first {n} only',
       'prompt.open': 'View the prompt',
       'prompt.translate': 'Read this in Chinese',
+      'script.tabTitle': 'Script',
+      'script.none': 'No script open yet. Use the icon on the card.',
+      'script.loading': 'Reading…',
+      'script.hitLine': 'L0 hit on line {line}',
+      'script.stale': 'This is the file as it is now, not as it was when judged',
+      'script.noScript': 'This approval ran no script',
+      'script.noPath': 'The ledger did not record where the script is, so it cannot be read',
+      'script.failed': 'Could not read it',
       'prompt.translateBack': 'Back to the English original',
       'prompt.tabTitle': 'MingJing · Prompt',
       'prompt.system': 'system prompt',
@@ -921,6 +937,8 @@ window.__ModuleLoader__.load({
       diff: null,
       /** The prompt behind one row: { id, sessionId, loading, data, error }. */
       prompt: null,
+      /** The script behind one row, for the sidebar viewer: same shape. */
+      script: null,
       /** True while the approval list is actually visible (see IntersectionObserver). */
       pageVisible: false,
       /** Which session that visible list belongs to: "a list is open" is not "your list is open". */
@@ -1026,6 +1044,7 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'review-hub-diff';
     const PROMPT_KIND = 'review-hub-prompt';
     /** Set in apply() once the right sidebar is in reach; the row icon calls it. */
+    let sideOpenScript = null;
     let sideOpenPrompt = function () {};
     const SETTINGS_KIND = 'review-hub-settings';
     const STATS_KIND = 'review-hub-stats';
@@ -1225,10 +1244,45 @@ window.__ModuleLoader__.load({
       return out.concat(rows.slice(at));
     }
 
+
+    /**
+     * The script this card is about, or null when the call runs none.
+     *
+     * The card is a DOM overlay built outside React, so it cannot use the `icon()` helper that
+     * returns a React element; `iconNode` below builds the same svg with createElementNS.
+     */
+    function scriptOpenableOf(row) {
+      if (row === null || typeof row !== 'object') return null;
+      const hit = row.scriptHit;
+      if (hit !== null && typeof hit === 'object' && typeof hit.file === 'string' && hit.file !== '') return hit.file;
+      // A call that ran a script but tripped nothing still has contents worth looking at.
+      if (typeof row.scriptDigest === 'string' && row.scriptDigest !== '') {
+        const first = row.scriptDigest.split('\n')[0];
+        const named = /script contents \(([^,]+),/.exec(first);
+        if (named !== null) return named[1];
+      }
+      return null;
+    }
+
+    /** The same glyph as `icon(name)`, for the DOM-built overlay. */
+    function iconNode(name, size) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const box = Number(size) > 0 ? Number(size) : 14;
+      const svg = document.createElementNS(ns, 'svg');
+      for (const [k, v] of [['width', String(box)], ['height', String(box)], ['viewBox', '0 0 20 20'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '1.5'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', ICON_PATHS[name] || ICON_PATHS.close);
+      svg.appendChild(path);
+      return svg;
+    }
     const ICON_PATHS = {
       // Two sheets, the way the host draws it: the back one only shows its corner.
       copy: 'M7.4 6.4V4.7A1.7 1.7 0 0 1 9.1 3h5.2A1.7 1.7 0 0 1 16 4.7v5.2a1.7 1.7 0 0 1-1.7 1.7h-1.7M4 9.2a1.7 1.7 0 0 1 1.7-1.7h5.1A1.7 1.7 0 0 1 12.5 9.2v5.1A1.7 1.7 0 0 1 10.8 16H5.7A1.7 1.7 0 0 1 4 14.3z',
       close: 'M6 6l8 8M14 6l-8 8',
+      // "Open this in the sidebar": a frame with its bottom-right corner cut away, and an arrow
+      // leaving through the gap. The gap is what distinguishes it from a generic "external link" —
+      // the content is not going to another window, it is going to a pane beside this one.
+      open: 'M12 3.5H16.5V8M16.5 3.5L10 10M16.5 12V16A.5.5 0 0 1 16 16.5H4A.5.5 0 0 1 3.5 16V4A.5.5 0 0 1 4 3.5H8',
       // Two labels joined by a bent line: 中 top-left, EN bottom-right. Drawn rather than set in
       // text so it matches the other icons' stroke weight, and so the two halves stay legible at
       // 14px — a single "中/EN" string at that size became a grey smudge.
@@ -2642,6 +2696,19 @@ window.__ModuleLoader__.load({
         body.appendChild(sub);
       }
       node.appendChild(body);
+      // "Look at the script" — only for a card whose call runs one. It sits before the close
+      // button so the dismiss target stays in the same corner it has always been.
+      const scriptFile = scriptOpenableOf(row);
+      if (scriptFile !== null) {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'ah-icon-btn ah-float-open';
+        open.title = t('dock.openScript', { file: scriptFile });
+        open.setAttribute('aria-label', t('dock.openScript', { file: scriptFile }));
+        open.appendChild(iconNode('open'));
+        open.addEventListener('click', function () { void openScript(row); });
+        node.appendChild(open);
+      }
       const close = document.createElement('button');
       close.type = 'button';
       close.className = 'ah-icon-btn ah-float-close';
@@ -3287,6 +3354,100 @@ window.__ModuleLoader__.load({
      * Where a diff opens: the right sidebar when the host has one, otherwise under
      * the row. The row itself never decides — this does, once, at click time.
      */
+
+    /** The script viewer's state. One slot, scoped by session like the other tabs. */
+
+    /**
+     * The host's own syntax highlighter, or null when it is not there.
+     *
+     * Borrowed rather than written: it is the same Shiki the host uses for its own diff and
+     * file previews, so colour matches the rest of the app, follows the theme, and needs no
+     * dependency of our own. Verified reachable from this package's dsh.client.inject.
+     *
+     * The whole point of the try/catch: a host update that renames or drops this must degrade to
+     * plain text. A viewer that throws is a sidebar that goes blank, and a blank sidebar during an
+     * approval is worse than monochrome code.
+     */
+    let hostHighlighter;
+    let hostHighlighterTried = false;
+    function hostHighlight() {
+      if (hostHighlighterTried === true) return hostHighlighter;
+      hostHighlighterTried = true;
+      try {
+        const prim = require('@deepseek-ai/dsh-client-ui-primitives');
+        if (prim === null || typeof prim !== 'object') { hostHighlighter = null; return null; }
+        if (typeof prim.useCodeHighlighter === 'function' && typeof prim.languageForPath === 'function') {
+          hostHighlighter = prim;
+        } else {
+          hostHighlighter = null;
+        }
+      } catch (error) {
+        hostHighlighter = null;
+      }
+      return hostHighlighter;
+    }
+
+
+    /**
+     * The host's per-language highlighter, or a function that returns plain text.
+     *
+     * `useCodeHighlighter(language)` returns a function: hand it a whole text, get back one span
+     * array per line. That is exactly what the host's own FileDiff does, so the shapes line up and
+     * this file does not have to know anything about Shiki.
+     *
+     * A hook cannot be called conditionally, so the fallback lives *inside* the result rather than
+     * around the call: no host module means every line comes back as its own plain span, and the
+     * viewer renders text. A missing highlighter must cost colour, never a blank panel.
+     */
+    function useHostHighlighter(file) {
+      const prim = hostHighlight();
+      const language = prim === null ? '' : String(prim.languageForPath(String(file || '')) || '');
+      const highlighter = prim === null || language === '' ? null : prim.useCodeHighlighter(language);
+      return React.useMemo(function () {
+        return function (text) {
+          if (highlighter === null || highlighter === undefined) return null;
+          try {
+            return highlighter(String(text || ''));
+          } catch (error) {
+            return null;
+          }
+        };
+      }, [highlighter]);
+    }
+    /** One source line, painted from its spans when they exist and plain when they do not. */
+    function paintLine(spans, text) {
+      const value = String(text === undefined || text === null ? '' : text);
+      if (Array.isArray(spans) === false || spans.length === 0) return value;
+      return spans.map(function (span, index) {
+        return h('span', { key: index, style: span.style }, String(span.text === undefined ? '' : span.text));
+      });
+    }
+    const SCRIPT_KIND = 'review-hub-script';
+    async function loadScript(sessionId, id) {
+      if (typeof id !== 'string' || id === '') return;
+      store.script = { id: id, sessionId: sessionId, loading: true, data: null, error: '' };
+      notify();
+      try {
+        const body = await api('/script?session=' + encodeURIComponent(sessionId) + '&id=' + encodeURIComponent(id));
+        const ok = isPlainObject(body) && body.ok === true;
+        store.script = { id: id, sessionId: sessionId, loading: false, data: ok ? body : null, error: ok ? '' : String((body && body.reason) || 'no-row') };
+      } catch (error) {
+        store.script = { id: id, sessionId: sessionId, loading: false, data: null, error: 'request-failed' };
+      }
+      notify();
+    }
+
+    /** Open the script behind one card in the sidebar, falling back to the inline panel. */
+    async function openScript(row) {
+      const sessionId = String(store.sessionId || '');
+      if (sessionId === '' || row === null || typeof row !== 'object') return;
+      const inline = sideAvailable !== true;
+      await loadScript(sessionId, String(row.id || ''));
+      if (inline === false && typeof sideOpen === 'function') {
+        if (typeof sideOpenScript === 'function') sideOpenScript();
+        sideOpen();
+      }
+    }
     async function openDiff(callId) {
       const inline = sideAvailable !== true;
       await loadDiff(callId, inline);
@@ -3898,6 +4059,15 @@ window.__ModuleLoader__.load({
       '.ah-hunk{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}',
       '.ah-hunk-head{color:var(--dsw-alias-label-tertiary,#9aa0a6);padding:2px 0}',
       '.ah-diff-line{display:flex;gap:8px;white-space:pre-wrap;word-break:break-all;border-radius:4px;padding:0 4px}',
+  '.ah-script{display:flex;flex-direction:column;min-height:0;height:100%}',
+  '.ah-script-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 0 8px;flex:0 0 auto}',
+  '.ah-script-file{font:12px ui-monospace,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.ah-script-hit{font-size:11px;padding:0 6px;border-radius:999px;border:1px solid currentColor;color:var(--ah-danger-fg,#e4695a)}',
+  '.ah-script-stale{font-size:11px;color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
+  '.ah-script-body{flex:1 1 auto;min-height:0;overflow:auto;font:12px/1.6 ui-monospace,Consolas,monospace}',
+  '.ah-script-line{display:flex;gap:10px;white-space:pre-wrap;word-break:break-all;border-radius:4px;padding:0 4px}',
+  '.ah-script-no{flex:0 0 42px;text-align:right;color:var(--dsw-alias-label-tertiary,#9aa0a6);user-select:none}',
+  '.ah-script-line-hit{background:rgba(228,105,90,.14);box-shadow:inset 2px 0 0 currentColor;color:var(--ah-danger-fg,#e4695a)}',
       '.ah-diff-add{background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#2fa84f) 14%, transparent)}',
       '.ah-diff-del{background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#d93a3a) 14%, transparent)}',
       '.ah-diff-no{flex:0 0 42px;text-align:right;color:var(--dsw-alias-label-tertiary,#9aa0a6)}',
@@ -7225,6 +7395,76 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+
+    /**
+     * The script viewer. Always coloured — this is a code reader, and colour is what makes a
+     * hundred lines scannable. The approval page has a switch because a timeline is read for a
+     * different reason; a viewer is not.
+     */
+    function ScriptPanel(props) {
+      const t = translator(props);
+      const view = useStore();
+      const wanted = props === null || props === undefined ? undefined : props.sessionId;
+      const mine = view.script;
+      const state = mine === null || typeof wanted !== 'string' || wanted === '' || mine.sessionId === wanted ? mine : null;
+      const scroller = React.useRef(null);
+      const hit = state !== null && state.data !== null && Number(state.data.line) > 0 ? Number(state.data.line) : null;
+      // Called before the early return below: a hook cannot sit behind a condition, and the
+      // language has to come from the file rather than from anything the early return knows.
+      const paint = useHostHighlighter(state !== null && state.data !== null ? String(state.data.file || '') : '');
+      // Scroll once per file: after that the reader owns the scroll position, and re-scrolling on
+      // every repaint would fight them for it.
+      const key = state !== null && state.data !== null ? String(state.data.file) + ':' + String(hit) : '';
+      React.useEffect(function () {
+        const box = scroller.current;
+        if (box === null || box === undefined || hit === null) return;
+        const row = box.querySelector('[data-hit="1"]');
+        if (row === null) return;
+        row.scrollIntoView({ block: 'center' });
+      }, [key]);
+      if (state === null || state.data === null) {
+        const text = state === null
+          ? t('script.none')
+          : (state.loading === true ? t('script.loading') : scriptErrorText(t, state.error));
+        return h('div', { className: 'ah-panel' }, h('div', { className: 'ah-empty' }, text));
+      }
+      const data = state.data;
+      const lines = String(data.text || '').split('\n');
+      // Null when the host has no highlighter, or when this language is not one it knows: every
+      // line then renders as plain text and the viewer is still usable.
+      const spans = paint(String(data.text || ''));
+      return h('div', { className: 'ah-panel ah-script', ref: scroller }, [
+        h('div', { className: 'ah-script-head', key: 'head' }, [
+          h('span', { className: 'ah-script-file', key: 'f' }, String(data.file || '')),
+          hit === null ? null : h('span', { className: 'ah-script-hit', key: 'h' }, t('script.hitLine', { line: String(hit) })),
+          // Said plainly, not hidden: this is the file as it is now, not as it was judged.
+          data.stale === true ? h('span', { className: 'ah-script-stale', key: 's' }, t('script.stale')) : null,
+        ]),
+        h('div', { className: 'ah-script-body', key: 'body' }, lines.map(function (text, index) {
+          const no = index + 1;
+          const isHit = hit !== null && no === hit;
+          return h('div', {
+            className: 'ah-script-line' + (isHit === true ? ' ah-script-line-hit' : ''),
+            key: 'l' + String(no),
+            'data-hit': isHit === true ? '1' : undefined,
+          },
+            h('span', { className: 'ah-script-no', key: 'n' }, String(no)),
+            h('span', { className: 'ah-script-text', key: 't' }, paintLine(spans[index], text)));
+        })),
+      ]);
+    }
+
+    /** A reason code as a sentence; the server's codes are not for reading. */
+    function scriptErrorText(t, code) {
+      const value = String(code === undefined || code === null ? '' : code);
+      if (value === 'missing') return t('why.missing');
+      if (value === 'too-large') return t('why.tooLarge');
+      if (value === 'binary') return t('why.binary');
+      if (value === 'secret-path') return t('why.secretPath');
+      if (value === 'no-script') return t('script.noScript');
+      if (value === 'no-path') return t('script.noPath');
+      return t('script.failed');
+    }
     function DiffPanel(props) {
       const t = translator(props);
       const view = useStore();
@@ -7373,6 +7613,25 @@ window.__ModuleLoader__.load({
             if (typeof ctx.effect === 'function') ctx.effect(definePrompt, 'review-hub: prompt tab type');
             else definePrompt();
             mount({ name: 'sidebar.right.pane.tab', key: PROMPT_KIND, locale: NS, inject: function (sessionId) { return { sessionId: sessionId }; } }, PromptPanel);
+            const defineScript = function () {
+              return tabs.register({
+                id: SCRIPT_KIND,
+                kind: SCRIPT_KIND,
+                keepMounted: true,
+                priority: 'extension',
+                title: function () { return hostTitle('script.tabTitle'); },
+              });
+            };
+            if (typeof ctx.effect === 'function') ctx.effect(defineScript, 'review-hub: script tab type');
+            else defineScript();
+            mount({ name: 'sidebar.right.pane.tab', key: SCRIPT_KIND, locale: NS, inject: function (sessionId) { return { sessionId: sessionId }; } }, ScriptPanel);
+            sideOpenScript = function () {
+              try {
+                nav.openTab(SCRIPT_KIND, { revealIfOpened: true });
+              } catch (error) {
+                /* the tab system is older than this build */
+              }
+            };
             sideOpenPrompt = function () {
               try {
                 nav.openTab(PROMPT_KIND, { revealIfOpened: true });
