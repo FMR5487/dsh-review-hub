@@ -434,6 +434,12 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 		if (patch[key] === undefined || patch[key] === null) continue;
 		next[key] = clampInt(patch[key], bounds, next[key]);
 	}
+	// The version of the defaults this document has already been migrated to. It has to survive a
+	// save: every settings write runs through here, and a field this loop does not name is dropped —
+	// so without this line the version was erased on the very next write, the migration ran again on
+	// the following start, and a value someone deliberately set back to an old default was silently
+	// replaced (found by asking "would 2000 stick?" and testing it, 2026-12-05).
+	if (Number.isFinite(Number(patch.defaultsVersion))) next.defaultsVersion = Math.max(0, Math.round(Number(patch.defaultsVersion)));
 	if (typeof patch.reviewerModel === 'string') next.reviewerModel = patch.reviewerModel.slice(0, 120);
 	// The whole map, not one key: the panel writes the session -> lane table as it
 	// stands, so an entry that is missing here is an entry the human removed.

@@ -552,4 +552,25 @@ export const cases = [
 			assertEqual(again.defaultsVersion, DEFAULTS_VERSION, '版本号已落盘');
 		},
 	},
+	{
+		name: 'store: defaultsVersion 必须活过每一次保存（否则迁移会反复跑）',
+		async fn() {
+			// 这条是用户问「改回 2000 会不会又被换掉」时测出来的真 bug：defaultsVersion 不
+			// 在任何夹取列表里，clampSettings 把没点名的字段一律丢掉 → 下一次保存就清空 →
+			// 下次启动迁移又跑一遍 → 人特意改回旧默认的值被静默换掉。
+			const root = await freshRoot('store-ver');
+			writeFileSync(join(root, 'settings.json'), JSON.stringify({ defaultsVersion: DEFAULTS_VERSION, maxEntriesPerSession: 200 }));
+			const store = await createStore({ root });
+			await store.writeSettings({});
+			assertEqual(store.settingsSnapshot().defaultsVersion, DEFAULTS_VERSION, '启动后版本号还在');
+			// 人改回 2000（旧默认值），这是「我就要这个」的明确表达
+			await store.writeSettings({ maxEntriesPerSession: 2000 });
+			assertEqual(store.settingsSnapshot().defaultsVersion, DEFAULTS_VERSION, '保存不会抹掉版本号');
+			// 重启：不许再迁一次
+			const again = await createStore({ root });
+			await again.writeSettings({});
+			assertEqual(again.settingsSnapshot().maxEntriesPerSession, 2000, '改回旧默认后重启，值要保留');
+			assertEqual(again.settingsSnapshot().defaultsVersion, DEFAULTS_VERSION);
+		},
+	},
 ];
