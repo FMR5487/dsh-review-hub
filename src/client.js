@@ -3269,13 +3269,16 @@ window.__ModuleLoader__.load({
         return;
       }
       store.revertArmed = '';
-      store.diff = { callId: callId, loading: true, data: null, message: null, reverting: false, inline: inline === true };
+      // The session travels with the state: one plugin, one slot, but a tab belongs to a session.
+      // Without it the tab drew whatever was opened last anywhere, under this session's title.
+      const owner = String(store.sessionId || '');
+      store.diff = { callId: callId, sessionId: owner, loading: true, data: null, message: null, reverting: false, inline: inline === true };
       notify();
       try {
-        const body = await api('/diff?session=' + encodeURIComponent(store.sessionId) + '&callId=' + encodeURIComponent(callId));
-        store.diff = { callId: callId, loading: false, data: isPlainObject(body) ? body : { ok: false, reason: 'failed' }, message: null, reverting: false, inline: inline === true };
+        const body = await api('/diff?session=' + encodeURIComponent(owner) + '&callId=' + encodeURIComponent(callId));
+        store.diff = { callId: callId, sessionId: owner, loading: false, data: isPlainObject(body) ? body : { ok: false, reason: 'failed' }, message: null, reverting: false, inline: inline === true };
       } catch (error) {
-        store.diff = { callId: callId, loading: false, data: { ok: false, reason: 'failed' }, message: null, reverting: false, inline: inline === true };
+        store.diff = { callId: callId, sessionId: owner, loading: false, data: { ok: false, reason: 'failed' }, message: null, reverting: false, inline: inline === true };
       }
       notify();
     }
@@ -7171,7 +7174,13 @@ window.__ModuleLoader__.load({
     function PromptPanel(props) {
       const t = translator(props);
       const view = useStore();
-      const state = view.prompt;
+      // The state is one slot for the whole plugin, but a tab belongs to a session. Without this
+      // check the tab showed whatever was opened last *anywhere*: open a prompt here, open another
+      // in a second session, come back — and this tab is showing the other session's row while
+      // sitting under this session's title (2026-12-05).
+      const wanted = props === null || props === undefined ? undefined : props.sessionId;
+      const mine = view.prompt;
+      const state = mine === null || typeof wanted !== 'string' || wanted === '' || mine.sessionId === wanted ? mine : null;
       // Per-panel, not global: the prompt page is one surface, and a reader who flipped it to
       // Chinese there has not asked for Chinese everywhere.
       const [zh, setZh] = React.useState(false);
@@ -7219,8 +7228,15 @@ window.__ModuleLoader__.load({
     function DiffPanel(props) {
       const t = translator(props);
       const view = useStore();
-      if (view.diff === null) return h('div', { className: 'ah-panel' }, h('div', { className: 'ah-empty' }, t('diff.none')));
-      return h('div', { className: 'ah-panel' }, renderDiff(t, view));
+      const wanted = props === null || props === undefined ? undefined : props.sessionId;
+      const mine = view.diff;
+      // Same rule as the prompt tab: a diff belongs to the session that opened it.
+      const own = mine === null || typeof wanted !== 'string' || wanted === '' || mine.sessionId === wanted ? mine : null;
+      if (own === null) return h('div', { className: 'ah-panel' }, h('div', { className: 'ah-empty' }, t('diff.none')));
+      // A shallow copy rather than mutating the store during render: the panel needs `diff` and
+      // `revertArmed`, and writing to `view` from a render is how a component and the store start
+      // disagreeing about what is on screen.
+      return h('div', { className: 'ah-panel' }, renderDiff(t, Object.assign({}, view, { diff: own })));
     }
 
     function apply(ctx) {

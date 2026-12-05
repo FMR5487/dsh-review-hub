@@ -939,4 +939,21 @@ export const cases = [
 			assertTrue(src.includes('}, HINT_TICK_MS);'), 'interval 要用这个常量');
 		},
 	},
+	{
+		name: 'client: 侧栏页必须按会话隔离（否则显示的是别的会话打开的那一条）',
+		fn() {
+			// 实测复现：在 A 会话打开提示词，去 B 会话打开另一条，回到 A —— A 的面板显示 B 的
+			// 那一条，标题还是 A 的。原因是插件只有一个 prompt 槽，而 tab 属于会话。
+			const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+			const promptTab = src.slice(src.indexOf('function PromptPanel'), src.indexOf('function DiffPanel'));
+			assertTrue(promptTab.includes('props.sessionId'), '提示词面板要拿会话 id');
+			assertTrue(promptTab.includes('mine.sessionId === wanted'), '要按会话过滤');
+			const diffStart = src.indexOf('function DiffPanel');
+			const diffTab = src.slice(diffStart, diffStart + 900);
+			assertTrue(diffTab.includes('mine.sessionId === wanted'), 'diff 面板同样');
+			// 状态里必须真的存了会话，否则上面两行判断永远为真、等于没做
+			assertTrue(src.includes('store.diff = { callId: callId, sessionId: owner'), 'diff 状态要带 sessionId');
+			assertTrue(src.includes('store.prompt = { id: id, sessionId: sessionId'), 'prompt 状态要带 sessionId');
+		},
+	},
 ];
