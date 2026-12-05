@@ -3479,10 +3479,10 @@ window.__ModuleLoader__.load({
       if (sessionId === '' || row === null || typeof row !== 'object') return;
       const inline = sideAvailable !== true;
       await loadScript(sessionId, String(row.id || ''));
-      if (inline === false && typeof sideOpen === 'function') {
-        if (typeof sideOpenScript === 'function') sideOpenScript();
-        sideOpen();
-      }
+      // `sideOpen` is the *diff* tab's opener — it calls `nav.openTab(TAB_KIND)`. Calling it here
+      // opened the diff tab next to the script tab, which is why one click produced two panes, the
+      // second one empty (2026-12-06). This path opens its own tab and nothing else.
+      if (inline === false && typeof sideOpenScript === 'function') sideOpenScript();
     }
     async function openDiff(callId) {
       const inline = sideAvailable !== true;
@@ -7460,9 +7460,21 @@ window.__ModuleLoader__.load({
     function ScriptPanel(props) {
       const t = translator(props);
       const view = useStore();
+      // Whose script this tab is showing. The host injects the tab's session, but the state was
+      // written under `store.sessionId` — the session the panel is currently watching. Those are
+      // normally the same and occasionally not (a tab keeps its own id across a session switch),
+      // and comparing only against the injected one blanked the tab in exactly that case.
+      //
+      // Two ids, one rule: show the script if it belongs to either. The strict check was right for
+      // the prompt tab, where the id comes from the same place the write used; here the write path
+      // and the render path read different variables, so both have to be accepted.
       const wanted = props === null || props === undefined ? undefined : props.sessionId;
       const mine = view.script;
-      const state = mine === null || typeof wanted !== 'string' || wanted === '' || mine.sessionId === wanted ? mine : null;
+      const own = String(store.sessionId || '');
+      const state = mine === null ? null
+        : (typeof wanted === 'string' && wanted !== '' && mine.sessionId === wanted) ? mine
+          : (own !== '' && mine.sessionId === own) ? mine
+            : null;
       const scroller = React.useRef(null);
       const hit = state !== null && state.data !== null && Number(state.data.line) > 0 ? Number(state.data.line) : null;
       // Called before the early return below: a hook cannot sit behind a condition, and the
