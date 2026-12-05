@@ -1085,7 +1085,21 @@ window.__ModuleLoader__.load({
     }
 
     let hintTickTimer = null;
-    /** One ticker for every card that has a deadline; it stops itself when none is left. */
+    /**
+     * One ticker for every card that has a deadline; it stops itself when none is left.
+     *
+     * Two things used to make a card outlive its ring.
+     *
+     * The ticker was only ever started by pushHint/pushAsk, so a page that loaded with hints
+     * already in the store — a refresh, a second tab, a question carried over from before —
+     * got no ticker at all and those cards never expired. That is why the ring could drain and
+     * nothing happened.
+     *
+     * The other is the window itself: a 1000 ms interval against a ring that runs on its own CSS
+     * clock means the card can sit up to a second past the deadline. The interval is now 250 ms,
+     * which is cheap (a filter over a handful of objects) and makes the gap imperceptible.
+     */
+    const HINT_TICK_MS = 250;
     function ensureHintTicker() {
       if (hintTickTimer !== null) return;
       hintTickTimer = setInterval(function () {
@@ -1101,7 +1115,21 @@ window.__ModuleLoader__.load({
           clearInterval(hintTickTimer);
           hintTickTimer = null;
         }
-      }, 1000);
+      }, HINT_TICK_MS);
+    }
+
+    /**
+     * Make sure a card with a deadline has something to remove it.
+     *
+     * Called from render: whatever route put hints in the store — a push, the poll, a refresh
+     * that restored them from the server — the moment one of them is drawn there is a ticker.
+     * Before this, only pushHint and pushAsk started it, so a page that loaded with cards already
+     * present kept them forever: the ring drained and nothing else happened (2026-12-05).
+     */
+    function armHintTicker(hints) {
+      const list = Array.isArray(hints) ? hints : [];
+      if (list.some(function (hint) { return expiresAtOf(hint) > 0; }) === false) return;
+      ensureHintTicker();
     }
 
     function storageGet(key) {
@@ -4418,6 +4446,9 @@ window.__ModuleLoader__.load({
           }) });
         }
       }
+      // Whatever put these cards in the store, one of them has a deadline, so something must
+      // repaint when it passes. Idempotent: it returns at once when the ticker is already running.
+      armHintTicker(view.hints);
       for (const hint of view.hints) {
         // A card whose ring has run out is gone, whether or not the ticker has caught up: the
         // ring is a promise, and a fully drained ring over a card still on screen breaks it.

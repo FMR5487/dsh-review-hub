@@ -12,7 +12,14 @@ import { DEFAULT_AI_TOOLS } from './policy.js';
 export const DOC_VERSION = 2;
 /** How long rows are coalesced before the ledger document is rewritten. */
 export const PERSIST_DELAY_MS = 150;
-export const ENTRIES_PER_SESSION = 200;
+// Raised from 200 to 500 on measured grounds: at 40 approvals a day 200 covered five days, and
+// the row someone needed to look at was the one that had just been pushed out. 500 covers about
+// twelve — past "when did this start" — while keeping one full session near 1 MB.
+//
+// The cost is not per session. The document is written whole on every change, so N sessions at the
+// cap is N * this, and that is the number to watch: 18 sessions at 2000 would be a 53 MB rewrite
+// to record one approval. 500 puts the worst realistic case in single-digit megabytes.
+export const ENTRIES_PER_SESSION = 500;
 export const SESSION_CAP = 64;
 /** Per-session reviewer pins: 32 sessions, an 80-char session id, a 120-char lane. */
 export const LOCAL_ROUTES_MAX = 32;

@@ -923,4 +923,20 @@ export const cases = [
 			assertTrue(src.indexOf('.ah-row-before-divider{border-bottom:0}') > 0, 'CSS 也得在');
 		},
 	},
+	{
+		name: 'client: 有定时的提示卡必须自己消失（环走完不能停在屏幕上）',
+		fn() {
+			// 这个 bug 的形态：ticker 只由 pushHint/pushAsk 启动，于是刷新页面后已经在 store 里
+			// 的卡片没有任何东西去移除它——环走完，卡还在。
+			const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+			// 1. 渲染入口要保证 ticker 在跑
+			assertTrue(src.includes('function armHintTicker('), '要有一个幂等的补跑入口');
+			assertTrue(src.includes('armHintTicker(view.hints)'), '渲染时必须调用它');
+			// 2. 渲染本身也要跳过过期卡片（不等 ticker）
+			assertTrue(src.includes('if (hintExpired(hint, Date.now())) continue;'), '过期的卡不许画');
+			// 3. tick 间隔要短到看不见：1 秒对 30 秒的环是 3% 的抖动，对 8 秒是 12%
+			assertTrue(src.includes('const HINT_TICK_MS = 250;'), '间隔 250ms');
+			assertTrue(src.includes('}, HINT_TICK_MS);'), 'interval 要用这个常量');
+		},
+	},
 ];
