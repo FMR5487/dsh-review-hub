@@ -956,4 +956,34 @@ export const cases = [
 			assertTrue(src.includes('store.prompt = { id: id, sessionId: sessionId'), 'prompt 状态要带 sessionId');
 		},
 	},
+	{
+		name: 'client: 染色开关三个状态（总开关关时附加项不生效）',
+		fn() {
+			// 默认全关：优先界面干净。总开关关着时「省略单行」没有意义，但它必须仍然可见——
+			// 一个会自己消失的控件看起来像 bug。
+			const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+			assertTrue(src.includes("row('code-color', t('setting.codeColor')"), '要有总开关');
+			assertTrue(src.includes("row('code-color-single', t('setting.codeColorSingle')"), '要有附加项');
+			assertTrue(src.includes('codeColorEnabled === true'), '默认关：只有明确为 true 才染色');
+			// 生效条件是「总开关开 且 附加项没开」
+			assertTrue(src.includes('colourOn !== true || singleOff === true ? null : paint'), '附加项要能真的关掉单行染色');
+			// 侧栏不受影响：ScriptPanel 里没有读这两个开关
+			const panel = src.slice(src.indexOf('function ScriptPanel'), src.indexOf('function DiffPanel'));
+			assertEqual(panel.includes('codeColorEnabled'), false, '侧栏 viewer 不受审批页开关影响');
+		},
+	},
+	{
+		name: 'client: 高亮器缺席时退化成纯文本，不崩',
+		fn() {
+			// 宿主更新可能改名或删掉这个包。表现必须是「没有颜色」，不是「侧栏白屏」。
+			const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+			assertTrue(src.includes("require('@deepseek-ai/dsh-client-ui-primitives')"), '要真的去拿');
+			const host = src.slice(src.indexOf('function hostHighlight'), src.indexOf('function useHostHighlighter'));
+			assertTrue(host.includes('catch (error)'), '拿不到要吞掉异常');
+			// 兜底在返回的函数里，不在 hook 外面：hook 不能条件调用
+			const hook = src.slice(src.indexOf('function useHostHighlighter'), src.indexOf('function languageOfText'));
+			assertTrue(hook.includes('if (highlighter === null || highlighter === undefined) return null;'), '没有高亮器就返回 null');
+			assertTrue(hook.includes('catch (error)'), '高亮本身抛错也要吞');
+		},
+	},
 ];

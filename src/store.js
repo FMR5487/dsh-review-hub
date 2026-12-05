@@ -181,6 +181,24 @@ export const DEFAULT_SETTINGS = Object.freeze({
 	 */
 	scriptDigestEnabled: true,
 	/**
+	 * Syntax colour on the approval page.
+	 *
+	 * Off by default: the timeline is read for what happened, not for what the code says, and a
+	 * page of coloured code among plain rows pulls the eye to the wrong place. The sidebar viewer
+	 * is always coloured and is not this switch — a viewer exists to be read.
+	 */
+	codeColorEnabled: false,
+	/**
+	 * Colour only `run_code` bodies, leaving a single hit line plain.
+	 *
+	 * The sub-option of the switch above, and meaningless while that one is off. A single line of
+	 * colour inside a plain row reads as an accident rather than as emphasis; this lets someone
+	 * keep the body coloured and the line quiet.
+	 */
+	codeColorSingleOff: false,
+	/** Whether the floating card offers to open the script it runs. */
+	scriptViewerEnabled: true,
+	/**
 	 * Deltas on top of the built-in AI baseline (`DEFAULT_AI_TOOLS` in policy.js):
 	 * `aiTools` adds tools, `aiToolsDeny` removes them and wins. The memory-tier tools
 	 * (write/edit) are unaffected either way — they are the stronger rule.
@@ -434,7 +452,7 @@ export function clampSettings(patch, base = DEFAULT_SETTINGS) {
 	const langOk = (value) => value === '' || (typeof value === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/.test(value));
 	if (langOk(patch.reviewerLocale)) next.reviewerLocale = patch.reviewerLocale;
 	if (langOk(patch.panelLocale)) next.panelLocale = patch.panelLocale;
-	for (const key of ['rulesEnabled', 'deleteRelaxEnabled', 'scriptDigestEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
+	for (const key of ['rulesEnabled', 'deleteRelaxEnabled', 'scriptDigestEnabled', 'codeColorEnabled', 'codeColorSingleOff', 'scriptViewerEnabled', 'aiEnabled', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled', 'notifyAiAsk', 'clearEnabled', 'hideKnobs', 'translateActions', 'fpIgnoreJustification', 'autoExpandDescription', 'fileFingerprint', 'debugHeaders', 'strictVerdict', 'debugReview', 'aiAdviceCard', 'dangerCard', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover']) {
 		if (typeof patch[key] === 'boolean') next[key] = patch[key];
 	}
 	for (const [key, bounds] of Object.entries(BOUNDS)) {

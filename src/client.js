@@ -338,6 +338,12 @@ window.__ModuleLoader__.load({
       'setting.secAi': 'AI 审批',
       'setting.scriptDigest': '把脚本摘要一起送给 AI',
       'setting.scriptDigestNote': '默认开启，每次评审约多 80–140 token。\n开启后，扫描器会先扫一遍命令要运行的脚本，\n把「引了什么能力、写/删/执行/外发到了哪里、读了什么」连同证据行一起送给评审；脚本再调用脚本时只读一层，并写明「还会运行 xx，未读」。\n只读 64KB 以内、二进制与凭据路径一律不读；读不到会在台账里写明。',
+      'setting.scriptViewer': '在侧栏查看要运行的脚本',
+      'setting.scriptViewerNote': '默认开启。走到人工的审批，如果它要运行脚本，悬浮卡上会有一个图标，点一下在侧栏打开那个脚本：带行号、染色、命中 L0 的那一行会高亮并自动滚过去。\n读的是文件现在的样子，不是审批时的样子，抬头会写明。读不到会说清是哪一种（不存在 / 太大 / 不是文本 / 凭据路径不读）。',
+      'setting.codeColor': '审批页给代码染色',
+      'setting.codeColorNote': '默认关闭。开启后审批行里的代码（`run_code` 的正文、命中 L0 的那一行）会有语法颜色。\n侧栏的脚本查看器不受影响——它一直染色，因为它就是用来读代码的。',
+      'setting.codeColorSingle': '省略单行染色',
+      'setting.codeColorSingleNote': '默认关闭。开启后只染 `run_code` 的正文，命中 L0 的那一行保持素色。\n上一个开关关着时，这一项不生效。',
       'setting.deleteRelax': '删除放宽：单个具名文件',
       'setting.deleteRelaxNote': '默认开启。只放宽这一种形状：删除一个具名文件——不带递归、不带通配、不是目录、不跳上级、一行只删一次；其余删除照旧直接转人工。\n关掉它 = 每一处删除都直接问你，包括自己刚建好又要删掉的探针脚本。',
       'setting.tokens': '一条审批约需 {min}~{max} Token（估算，随下面开关变化）',
@@ -749,6 +755,12 @@ window.__ModuleLoader__.load({
       'setting.secAi': 'AI review',
       'setting.scriptDigest': 'Send the script digest to the reviewer',
       'setting.scriptDigestNote': 'On by default; about 80–140 tokens more per review.\nThe scanner reads the script a command is about to run and hands the reviewer what it imports,\nwhere it writes / removes / executes / sends, what it reads — each with the line that proves it. A script that starts another script is followed one level and the rest is named as not read.\nReads stay under 64 KB; binaries and credential paths are never read, and a failed read is recorded.',
+      'setting.scriptViewer': 'Open the script from the sidebar',
+      'setting.scriptViewerNote': 'On by default. An approval that reaches a human and runs a script gets an icon on its card: one click opens that script in the sidebar, with line numbers, colour, and the L0 line highlighted and scrolled to.\nThe file is read as it is now, not as it was when judged, and the header says so. A file that cannot be read says which way (missing / too large / not text / a credential path is never read).',
+      'setting.codeColor': 'Colour code on the approval page',
+      'setting.codeColorNote': 'Off by default. When on, code in a row (a `run_code` body, the line that hit L0) is syntax coloured.\nThe sidebar viewer is not affected — it is always coloured, because reading code is what it is for.',
+      'setting.codeColorSingle': 'Skip the single-line colour',
+      'setting.codeColorSingleNote': 'Off by default. When on, only `run_code` bodies are coloured and the L0 line stays plain.\nHas no effect while the switch above is off.',
       'setting.deleteRelax': 'Delete relaxation: one named file',
       'setting.deleteRelaxNote': 'On by default. Only this one shape is relaxed: removing one named file — no recursive flag, no wildcard, not a directory, no `..`, and one deletion per line; every other deletion still comes straight to you.\nTurn it off to be asked about every deletion, including the probe script you just created and are about to remove.',
       'setting.tokens': 'One review costs about {min}~{max} tokens (estimate; follows the switches below)',
@@ -1256,10 +1268,12 @@ window.__ModuleLoader__.load({
       const hit = row.scriptHit;
       if (hit !== null && typeof hit === 'object' && typeof hit.file === 'string' && hit.file !== '') return hit.file;
       // A call that ran a script but tripped nothing still has contents worth looking at.
-      if (typeof row.scriptDigest === 'string' && row.scriptDigest !== '') {
-        const first = row.scriptDigest.split('\n')[0];
-        const named = /script contents \(([^,]+),/.exec(first);
-        if (named !== null) return named[1];
+      // `runsScript` is recorded whether or not a digest was built, so the icon is there for
+      // every approval that runs a script — that is the point of it. Keying off the digest would
+      // make the button depend on a reviewer setting, which has nothing to do with looking at a file.
+      if (row.runsScript === true) {
+        const named = /script contents \(([^,]+),/.exec(String(row.scriptDigest || '').split('\n')[0]);
+        return named === null ? '' : named[1];
       }
       return null;
     }
@@ -3399,9 +3413,15 @@ window.__ModuleLoader__.load({
      * around the call: no host module means every line comes back as its own plain span, and the
      * viewer renders text. A missing highlighter must cost colour, never a blank panel.
      */
-    function useHostHighlighter(file) {
+    function useHostHighlighter(languageOrPath) {
       const prim = hostHighlight();
-      const language = prim === null ? '' : String(prim.languageForPath(String(file || '')) || '');
+      // Paths come from the viewer, language ids from the row. Both are accepted: a path goes
+      // through `languageForPath`, an id is used as it is. One entry point, because the fallback
+      // and the memo have to behave the same either way.
+      const raw = String(languageOrPath || '');
+      const language = prim === null || raw === '' ? '' : (raw.indexOf('.') >= 0 || raw.indexOf('/') >= 0 || raw.indexOf('\\') >= 0
+        ? String(prim.languageForPath(raw) || '')
+        : raw);
       const highlighter = prim === null || language === '' ? null : prim.useCodeHighlighter(language);
       return React.useMemo(function () {
         return function (text) {
@@ -3415,6 +3435,22 @@ window.__ModuleLoader__.load({
       }, [highlighter]);
     }
     /** One source line, painted from its spans when they exist and plain when they do not. */
+
+    /**
+     * The language to ask the highlighter for, from the text itself.
+     *
+     * The row has a tool name and a body, not a file path, so `languageForPath` has nothing to
+     * work with. `run_code` carries JavaScript and says so in its own key; everything else on
+     * this timeline is a command line, which is shell.
+     */
+    function languageOfText(entry, text) {
+      const tool = String(entry === null || entry === undefined ? '' : entry.toolName || '');
+      if (tool === 'run_code') return 'javascript';
+      const value = String(text === undefined || text === null ? '' : text);
+      // A body that opens with a hashbang or a python import is python, whatever tool carried it.
+      if (/^\s*#!.*(\bpython|\bpy\b)/.test(value) === true || /^\s*(import |from \w+ import |def \w+\()/m.test(value) === true) return 'python';
+      return 'shellscript';
+    }
     function paintLine(spans, text) {
       const value = String(text === undefined || text === null ? '' : text);
       if (Array.isArray(spans) === false || spans.length === 0) return value;
@@ -5290,6 +5326,11 @@ window.__ModuleLoader__.load({
         // it belongs at the end of "what the reviewer is allowed to see", not in the middle of
         // the AI switches. It governs a deletion, not a review.
         row('script-digest', t('setting.scriptDigest'), t('setting.scriptDigestNote'), config.scriptDigestEnabled !== false, flip('scriptDigestEnabled')),
+        row('script-viewer', t('setting.scriptViewer'), t('setting.scriptViewerNote'), config.scriptViewerEnabled !== false, flip('scriptViewerEnabled')),
+        // The colour switch and its sub-option stay visible even when off: a control that vanishes
+        // looks like a bug, and the note says which way this one depends.
+        row('code-color', t('setting.codeColor'), t('setting.codeColorNote'), config.codeColorEnabled === true, flip('codeColorEnabled')),
+        row('code-color-single', t('setting.codeColorSingle'), t('setting.codeColorSingleNote'), config.codeColorSingleOff === true, flip('codeColorSingleOff')),
         row('delete-relax', t('setting.deleteRelax'), t('setting.deleteRelaxNote'), config.deleteRelaxEnabled !== false, flip('deleteRelaxEnabled')),
         ]),
         group('memory', t('setting.secMemory'), [
@@ -5409,15 +5450,27 @@ window.__ModuleLoader__.load({
       const setRows = measured[1];
       const argsText = timelineTextOf(opts.t, entry);
       const box = useMeasuredRows(argsText, setRows);
+      // The highlighter is a hook, so it has to be asked for here and handed down: `approvalRowNode`
+      // is a pure function the smoke tests call directly, and a hook inside it would throw outside
+      // a component. Asking unconditionally keeps the hook order stable; the switch only decides
+      // whether the answer is used.
+      const colourOn = opts.config !== null && typeof opts.config === 'object' && opts.config.codeColorEnabled === true;
+      const singleOff = opts.config !== null && typeof opts.config === 'object' && opts.config.codeColorSingleOff === true;
+      const language = colourOn === true ? languageOfText(entry, argsText) : '';
+      const paint = useHostHighlighter(language);
+      const argPaint = colourOn !== true || singleOff === true ? null : paint;
       // `className` arrives from withDivider, which clones this element to drop the border of the
       // row above the rule. A component that ignores its props swallows it silently: the class
       // went nowhere for months and the divider doubled up on the border it meant to replace
       // (2026-12-05). Passed through as an extra class on the node this returns.
-      return approvalRowNode(entry, Object.assign({}, opts, { argsBox: box, measuredRows: rows, extraClass: props.className }));
+      return approvalRowNode(entry, Object.assign({}, opts, { argsBox: box, measuredRows: rows, extraClass: props.className, argPaint: argPaint }));
     }
 
     function approvalRowNode(entry, opts) {
         const extraClass = typeof opts.extraClass === 'string' ? ' ' + opts.extraClass : '';
+        // Null when colouring is off, when the host has no highlighter, or when the language is not
+        // one it knows. All three mean the same thing to this function: render the text as it is.
+        const argPaint = typeof opts.argPaint === 'function' ? opts.argPaint : null;
         const chip = chipOf(entry, opts.t);
         const memory = memoryText(entry, opts.t);
         const laneTag = rowModelOf(entry);
@@ -5478,7 +5531,7 @@ window.__ModuleLoader__.load({
                   key: 'args',
                   // Attached by the observer hook, which reads and reports — never writes here.
                   ref: opts.argsBox,
-                }, argsText === '' ? '—' : argsText),
+                }, argsText === '' ? '—' : (argPaint === null ? argsText : argPaint(argsText))),
                 deltaChip(rowDelta(entry), 'delta')
               ),
               // The fold is a promise the row keeps: the full text is one click away and the
@@ -5835,6 +5888,9 @@ window.__ModuleLoader__.load({
       const rowOpts = {
         t: t,
         view: view,
+        // The row reads two switches off this (colour on, single line off). Passed rather than
+        // fetched inside: `approvalRowNode` stays a pure function the tests can call directly.
+        config: view.config,
         copiedId: copiedId,
         isReasonOpen: isReasonOpen,
         isArgsOpen: isArgsOpen,

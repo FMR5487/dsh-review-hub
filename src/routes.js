@@ -38,7 +38,7 @@ export const ROUTES = Object.freeze({
 });
 
 const CONFIG_FIELDS = [
-	'sessionLocal', 'rulesEnabled', 'deleteRelaxEnabled', 'scriptDigestEnabled', 'aiEnabled', 'aiEnabledLocal', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled',
+	'sessionLocal', 'rulesEnabled', 'deleteRelaxEnabled', 'scriptDigestEnabled', 'codeColorEnabled', 'codeColorSingleOff', 'scriptViewerEnabled', 'aiEnabled', 'aiEnabledLocal', 'memoryEnabled', 'composerHint', 'pendingCard', 'toastEnabled',
 	'threshold', 'humanFirstMs', 'reviewTimeoutMs', 'aiBudgetPerTurn', 'aiBreakerFails',
 	'aiCacheTtlMs', 'aiReasonChars', 'reviewerLocale', 'panelLocale', 'promptAppend', 'aiToolBrief', 'aiContextEnabled', 'aiEnvEnabled', 'aiNotifyHandover', 'notifyAiAsk', 'aiContextTurns', 'aiContextTokens', 'aiContextLocal', 'aiToolBriefLocal', 'aiEnvLocal', 'strictVerdict', 'reviewerModel', 'reviewerModelLocal', 'clearEnabled', 'maxEntriesPerSession', 'pollMs',
 	'exportScope', 'agentPolicy', 'hintMs', 'fpIgnoreJustification', 'autoExpandDescription', 'hideKnobs', 'translateActions', 'snapshotRetentionDays', 'fileAutoPass', 'fileFingerprint', 'aiTools', 'aiToolsDeny', 'credentialExemptPaths', 'aiAdviceCard', 'dangerCard', 'debugHeaders', 'debugReview',
