@@ -404,7 +404,9 @@ function modelView(catalog, settings, session) {
  */
 function scriptContentOf(row) {
 	const hit = row !== null && typeof row === 'object' && row.scriptHit !== null && typeof row.scriptHit === 'object' ? row.scriptHit : null;
-	let file = hit !== null && typeof hit.file === 'string' ? hit.file : '';
+	// The absolute path when the row has one: that is what was actually read at approval time. The
+	// name alone would have to be resolved against a directory the row may not record at all.
+	let file = hit !== null && typeof hit.path === 'string' && hit.path !== '' ? hit.path : (hit !== null && typeof hit.file === 'string' ? hit.file : '');
 	let line = hit !== null && Number(hit.line) > 0 ? Number(hit.line) : null;
 	if (file === '') {
 		// No hit: take the first script named in the digest, so the viewer opens for a clean script

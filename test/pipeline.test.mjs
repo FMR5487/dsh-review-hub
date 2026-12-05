@@ -464,4 +464,22 @@ export const cases = [
 			assertEqual(row.scriptHit.line, 2, '连行号一起');
 		},
 	},
+	{
+		name: '长臂管辖：命中行要带绝对路径（否则侧栏打不开脚本）',
+		async fn() {
+			// 实测抓到的：侧栏 /script 对一条真实审批答 `no-path`。台账只记文件名，而文件名不是
+			// 路径——服务端只能猜目录，猜错就打开别的文件。
+			const ws = await freshRoot('pipe-path-ws');
+			writeFileSync(join(ws, 'demo.js'), 'const fs = require("node:fs");\nif (false) {\n  fs.rmSync("C:/x", { recursive: true });\n}\n');
+			const events = [
+				{ type: 'tool/call', data: { callId: 'c1', name: 'ops_bash', arguments: JSON.stringify({ command: 'node demo.js', workdir: ws }) } },
+				{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+			];
+			const { answer, store } = await boot('pipe-path');
+			await answer({ toolName: 'ops_bash', callId: 'c1', reason: 'go', agent: { id: 's1', session: { events } } }, humanNext());
+			const row = (await store.query({ session: 's1' })).entries[0];
+			assertTrue(typeof row.scriptHit.path === 'string' && row.scriptHit.path !== '', '命中行要带绝对路径');
+			assertTrue(row.scriptHit.path.endsWith('demo.js'), '就是那个文件');
+		},
+	},
 ];

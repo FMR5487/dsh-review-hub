@@ -834,7 +834,10 @@ async function answerer(request, next) {
 			continue;
 		}
 		const scan = scanScript(item.script, { language: item.language !== undefined ? item.language : languageOf(item.name) });
-		for (const hit of scan.dangerHits) scriptHits.push({ ...hit, file: item.name });
+		// The path travels with the hit. The row stores a *name*, and a name is not enough to open the
+		// file later: the viewer would have to guess the directory, and guessing opens the wrong file.
+		// Found by testing the viewer against a real approval — it answered `no-path` (2026-12-06).
+		for (const hit of scan.dangerHits) scriptHits.push({ ...hit, file: item.name, path: item.path });
 		// The one step down a package script's own command: `"clean": "node danger.js"` runs a file
 		// whose contents decide the answer, and stopping at the command line made that file invisible.
 		// Its hits are attributed to the file that contains them, not to `npm run clean`.
@@ -885,7 +888,7 @@ async function answerer(request, next) {
 		riskRule: hardRisk === undefined ? (softRisk === true ? deleteRelaxed.rule : undefined) : hardRisk.rule,
 		// Which script line tripped L0, when one did. Computed above, before the row exists.
 		scriptHit: hardRisk !== undefined && hardRisk.script !== undefined
-			? { file: hardRisk.script.file, line: hardRisk.script.line, rule: hardRisk.script.rule, text: hardRisk.script.text, why: hardRisk.script.why }
+			? { file: hardRisk.script.file, path: hardRisk.script.path, line: hardRisk.script.line, rule: hardRisk.script.rule, text: hardRisk.script.text, why: hardRisk.script.why }
 			: undefined,
 	});
 	row.agentKind = agentKind;
@@ -913,7 +916,7 @@ async function answerer(request, next) {
 		if (hardRisk !== undefined && hardRisk.script !== undefined) {
 			const hit = hardRisk.script;
 			row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
-			row.scriptHit = { file: hit.file, line: hit.line, rule: hit.rule, text: hit.text, why: hit.why };
+			row.scriptHit = { file: hit.file, path: hit.path, line: hit.line, rule: hit.rule, text: hit.text, why: hit.why };
 		} else if (row.aiSkip === undefined && hardRisk !== undefined) row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
 		else if (coarse !== undefined) row.aiSkip = 'coarse-key:' + String(coarse.rule || 'unknown');
 		else if (baseTier !== 'ai') row.aiSkip = 'tier:' + String(baseTier || 'human');
