@@ -254,6 +254,7 @@ window.__ModuleLoader__.load({
       'script.noScript': '这条审批没有运行脚本',
       'script.noPath': '台账没记下脚本在哪，读不了',
       'script.failed': '读取失败',
+      'script.failedWith': '读取失败（{why}）',
       'prompt.translateBack': '看回英文原文',
       'prompt.tabTitle': '明镜 · 提示词',
       'prompt.system': '系统提示（system）',
@@ -671,6 +672,7 @@ window.__ModuleLoader__.load({
       'script.noScript': 'This approval ran no script',
       'script.noPath': 'The ledger did not record where the script is, so it cannot be read',
       'script.failed': 'Could not read it',
+      'script.failedWith': 'Could not read it ({why})',
       'prompt.translateBack': 'Back to the English original',
       'prompt.tabTitle': 'MingJing · Prompt',
       'prompt.system': 'system prompt',
@@ -3468,6 +3470,9 @@ window.__ModuleLoader__.load({
         const ok = isPlainObject(body) && body.ok === true;
         store.script = { id: id, sessionId: sessionId, loading: false, data: ok ? body : null, error: ok ? '' : String((body && body.reason) || 'no-row') };
       } catch (error) {
+        // The reason matters: a refused fetch, a 403 from the write guard, and a 500 from the route
+        // all looked identical as "读取失败". Logged once so a field report says which one it was.
+        console.error('[review-hub] /script failed', String(error && error.message || error), 'session=' + sessionId, 'id=' + id);
         store.script = { id: id, sessionId: sessionId, loading: false, data: null, error: 'request-failed' };
       }
       notify();
@@ -7531,7 +7536,9 @@ window.__ModuleLoader__.load({
       if (value === 'secret-path') return t('why.secretPath');
       if (value === 'no-script') return t('script.noScript');
       if (value === 'no-path') return t('script.noPath');
-      return t('script.failed');
+      // The code travels with the sentence. "读取失败" alone cost a round trip: the answer was
+      // `no-row` (a stale id in the card), which the panel had the information to say.
+      return value === '' ? t('script.failed') : t('script.failedWith', { why: value });
     }
     function DiffPanel(props) {
       const t = translator(props);
