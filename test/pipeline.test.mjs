@@ -360,6 +360,60 @@ export const cases = [
 		},
 	},
 	{
+		name: '长臂管辖：脚本没读到，台账要留着「没读到」这条原因',
+		async fn() {
+			// The label was written and then overwritten one line later: the demotion from
+			// `script-unread:*` re-enters the fallthrough chain, and every branch below the
+			// hard-risk one was unguarded, so a real pnpm install was filed as `policy:default`.
+			// Worse, the payload (`scriptUnread`) was never copied to the finished row, so the
+			// ledger said "a script was unread" without saying which file or why.
+			const { answer, store } = await boot('pipe-script-unread');
+			const ws = await freshRoot('pipe-unread-ws');
+			const events = [
+				{ type: 'tool/call', data: { callId: 'c1', name: 'ops_bash', arguments: JSON.stringify({ command: 'node definitely-missing-script.js', workdir: ws }) } },
+				{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+			];
+			await answer({ toolName: 'ops_bash', callId: 'c1', reason: 'run it', agent: { id: 's1', session: { events } } }, humanNext());
+			const row = (await store.query({ session: 's1' })).entries[0];
+			assertEqual(row.decidedBy, 'human', '读不到脚本就不送 AI');
+			assertEqual(row.aiSkip, 'script-unread:missing', '原因是读不到，不是「策略」');
+			assertEqual(row.scriptUnread[0].file, 'definitely-missing-script.js', '台账点名哪个文件');
+			assertEqual(row.scriptUnread[0].why, 'missing', '台账点名为什么读不到');
+			// The demotion came from the reader, not from the requester kind: blaming the agent
+			// policy here sent the user to a setting that had never been consulted.
+			assertEqual(row.clampedBy, undefined, '别把读不到算成 agent 策略钳制');
+		},
+	},
+	{
+		name: '长臂管辖：PowerShell 调 pnpm 的写法要真的送到 AI（12-14 全天走人工的根因）',
+		async fn() {
+			// The shape a real pnpm install arrives in on this host: the call operator, two absolute
+			// paths in quotes, and a trailing pipe. The reader matched `node.exe` inside the quoted
+			// path, called the following apostrophe a script, failed to find it, and demoted every
+			// such call to a human — the AI never saw one of them.
+			let asked = 0;
+			const llm = {
+				async *stream() {
+					asked += 1;
+					yield { text: '{"verdict":"allow","reason":"安装依赖，常规操作","risk":"low"}' };
+				},
+			};
+			const { answer, store } = await boot('pipe-pnpm-shape', llm);
+			const ws = await freshRoot('pipe-pnpm-ws');
+			writeFileSync(join(ws, 'pnpm.mjs'), 'console.log("install");\n');
+			const command = "try { & 'C:\\rt\\node\\node.exe' '" + ws + "\\pnpm.mjs' install --non-interactive 2>&1 | Select-Object -Last 12 } finally { Pop-Location }";
+			const events = [
+				{ type: 'tool/call', data: { callId: 'c1', name: 'pwsh', arguments: JSON.stringify({ command }) } },
+				{ type: 'system/message', data: { content: [{ type: 'text', text: 'Current working directory: ' + ws }] } },
+			];
+			await answer({ toolName: 'pwsh', callId: 'c1', reason: 'run it', agent: { id: 's1', session: { events } } }, humanNext());
+			const row = (await store.query({ session: 's1' })).entries[0];
+			assertEqual(row.scriptUnread, undefined, '脚本读得到，不该报没读到');
+			assertEqual(asked, 1, '评审必须真的被问到');
+			assertEqual(String(row.aiSkip || '').startsWith('script-unread:'), false, '不该被记成没读到');
+		},
+	},
+	{
 		name: '长臂管辖：关掉摘要，L0 仍然读脚本（开关只管 AI 的视野）',
 		async fn() {
 			// This is the whole reason the two were split: a switch named "read the script" would let

@@ -2644,6 +2644,12 @@ window.__ModuleLoader__.load({
       const hardRisk = row.riskLevel === 'high';
       const dangerous = hardRisk === true || failed === true;
       const advice = reviewing === false && failed === false && typeof row.aiReason === 'string' && row.aiReason !== '';
+      // The first unread script, when the reader failed on one. Same shape the dock reads, so the
+      // two seats never disagree about which file and which reason.
+      const unreadItem = Array.isArray(row.scriptUnread) && row.scriptUnread.length > 0 ? row.scriptUnread[0] : null;
+      const unread = unreadItem !== null && typeof unreadItem === 'object' && typeof unreadItem.file === 'string' && unreadItem.file !== ''
+        ? { file: unreadItem.file, why: String(unreadItem.why || 'unknown') }
+        : null;
       const node = document.createElement('div');
       // Same shape as the dock card — [spinner][chip][body][close] in one row — because the two
       // seats show the same row at two moments; they must not look like two products.
@@ -2705,6 +2711,10 @@ window.__ModuleLoader__.load({
           sub.textContent = hit !== undefined && hit !== null && typeof hit.file === 'string'
             ? t('dock.pendingScriptRisk', { file: hit.file, line: String(hit.line), rule: String(hit.rule || row.riskRule || '') })
             : t('dock.pendingDanger', { rule: String(row.riskRule || t('row.highRisk')) });
+        } else if (unread !== null) {
+          // The card's whole justification for existing on this row: say which file could not be
+          // read and why, or the human is asked to decide knowing less than the plugin does.
+          sub.textContent = t('dock.pendingScriptUnread', { file: unread.file, why: whyText(t, unread.why) });
         } else {
           sub.textContent = t('dock.pendingLine', { time: stampOf(row.startedAt) });
         }
@@ -2776,8 +2786,11 @@ window.__ModuleLoader__.load({
      *
      * One rule: the human options are on screen (`humanAsked`) and the row is still open.
      * Before that the dock carries the same row, so the two seats never show it at once.
-     * A designed skip stays off the card — it is an audit fact — except L0 hard risk, whose
-     * entire purpose is that a human reads it before deciding.
+     * A designed skip stays off the card — it is an audit fact — except two: L0 hard risk, whose
+     * entire purpose is that a human reads it before deciding, and an unread script, which is the
+     * one skip the human can actually act on from here (open the file, fix the path, re-run). The
+     * reader failed on a real pnpm install and the row went invisible: no card, and the dock
+     * refuses `humanAsked` rows, so nothing asked anyone for anything.
      */
     function floatCandidateOf(rows, session, dismissedSet) {
       return (Array.isArray(rows) ? rows : []).find(function (item) {
@@ -2788,7 +2801,8 @@ window.__ModuleLoader__.load({
         if (dismissedSet !== undefined && dismissedSet.has(String(item.id)) === true) return false;
         if (item.humanAsked !== true) return false;
         const skipped = typeof item.aiSkip === 'string' && item.aiSkip !== '';
-        if (skipped === true && item.riskLevel !== 'high') return false;
+        const unreadScript = skipped === true && /^script-unread:/.test(String(item.aiSkip));
+        if (skipped === true && item.riskLevel !== 'high' && unreadScript === false) return false;
         return true;
       });
     }
@@ -7824,6 +7838,7 @@ window.__ModuleLoader__.load({
         aiPickerOf: aiPickerOf,
         dockOrder: dockOrder,
         floatCandidateOf: floatCandidateOf,
+        buildFloatCard: buildFloatCard,
         formatMs: formatMs,
         store: store,
         isMerged: isMerged,

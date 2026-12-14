@@ -603,6 +603,34 @@ const PACKAGE_RUNNERS = /\b(?:npx|pnpm\s+exec|yarn\s+exec|npm\s+exec|bunx)\s+/g;
 const FLAGS_WITH_VALUE = /^(-e|--eval|-p|--print|-m|-c|--loader|--require|-r|--import|--title|--max-old-space-size|--input-type|-f|-o|-w|--eval-file)$/i;
 
 /**
+ * Split a command tail into words, keeping a quoted span in one piece.
+ *
+ * Splitting on whitespace alone read `node "a b.mjs"` as the script `a`: a path with a space
+ * in it is ordinary on Windows, and the call then lost its script entirely — no read, no L0, and
+ * the reviewer asked about a file nobody had opened. Quotes are syntax, so they are not kept.
+ */
+function wordsOf(tail) {
+	const out = [];
+	let at = 0;
+	while (at < tail.length) {
+		while (at < tail.length && /\s/.test(tail[at]) === true) at += 1;
+		if (at >= tail.length) break;
+		const quote = tail[at] === '"' || tail[at] === "'" ? tail[at] : '';
+		if (quote !== '') {
+			const end = tail.indexOf(quote, at + 1);
+			out.push(tail.slice(at + 1, end === -1 ? tail.length : end));
+			at = end === -1 ? tail.length : end + 1;
+			continue;
+		}
+		let stop = at;
+		while (stop < tail.length && /\s/.test(tail[stop]) === false) stop += 1;
+		out.push(tail.slice(at, stop));
+		at = stop;
+	}
+	return out;
+}
+
+/**
  * The script arguments of a shell line.
  *
  * Deliberately narrow: an interpreter name, its flags, then one word. Anything cleverer starts
@@ -619,10 +647,18 @@ export function scriptArgumentsOf(command) {
 		// Everything up to the next shell separator belongs to this interpreter. The cursor then
 		// jumps past it: `node $(which node) x.js` has a second `node` inside the substitution, and
 		// resuming from there produced `)` as a "script name".
-		const tailStart = match.index + match[0].length;
+		let tailStart = match.index + match[0].length;
+		// A runner found *inside* a path is the interpreter itself, not a command name:
+		// `& 'C:\x\node.exe' 'C:\x\pnpm.mjs'` matched `node.exe` and left the tail starting at
+		// the closing quote, so the "script" was a file literally named `'` — read, not found,
+		// and the whole call was demoted to a human for a file that never existed (2026-12-14,
+		// a real pnpm install). Walk to the end of the enclosing path token first.
+		if (/[\\/]/.test(text[match.index - 1] === undefined ? '' : text[match.index - 1]) === true) {
+			while (tailStart < text.length && /[^\s;&|]/.test(text[tailStart]) === true) tailStart += 1;
+		}
 		const tail = text.slice(tailStart).split(/[;&|\n]/)[0];
 		pattern.lastIndex = tailStart + tail.length;
-		const words = tail.split(/\s+/).filter((word) => word !== '');
+		const words = wordsOf(tail);
 		let at = 0;
 		while (at < words.length && words[at].startsWith('-')) {
 			const flag = words[at].split('=')[0];
@@ -638,7 +674,12 @@ export function scriptArgumentsOf(command) {
 		// that look ordinary, so the guard has to look at the raw tail, not only at this word.
 		if (tail.includes('$(') || tail.includes('`')) continue;
 		if (first.startsWith('$') || first.startsWith('`') || first.includes('=')) continue;
-		out.push(first);
+		// PowerShell's call operator takes a quoted path: `& 'C:\x\pnpm.mjs' install`. The quotes
+		// are syntax, not part of the name — carried into the ledger they would print as
+		// `'pnpm.mjs'` and be re-quoted by whoever reads the row next.
+		const bare = first.replace(/^["']/, '').replace(/["',]+$/, '');
+		if (bare === '') continue;
+		out.push(bare);
 	}
 	return out;
 }

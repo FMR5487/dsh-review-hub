@@ -917,7 +917,14 @@ async function answerer(request, next) {
 			const hit = hardRisk.script;
 			row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
 			row.scriptHit = { file: hit.file, path: hit.path, line: hit.line, rule: hit.rule, text: hit.text, why: hit.why };
-		} else if (row.aiSkip === undefined && hardRisk !== undefined) row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
+		// Every branch is guarded by "nothing has claimed this yet", not just the hard-risk one.
+		// The unread-script block above writes `script-unread:*` and demotes the tier, which lands
+		// the row right here — so an unguarded branch did not merely miss a case, it overwrote the
+		// one true reason with a generic fallthrough. Three real approvals (2026-12-04, 2026-12-14)
+		// read `policy:default` when the cause was a script the reader failed to open.
+		} else if (row.aiSkip !== undefined) {
+			// The reason is already recorded; a later branch must not relabel it.
+		} else if (hardRisk !== undefined) row.aiSkip = 'hard-risk:' + String(hardRisk.rule || 'unknown');
 		else if (coarse !== undefined) row.aiSkip = 'coarse-key:' + String(coarse.rule || 'unknown');
 		else if (baseTier !== 'ai') row.aiSkip = 'tier:' + String(baseTier || 'human');
 		else row.aiSkip = 'policy:' + String(agentKind || 'unknown');
@@ -1242,7 +1249,10 @@ async function answerer(request, next) {
 	finished.unknownTool = isUnjudgedTool(toolName, toolsPolicyOf(settings)) === true;
 	// The one case that silently costs a review: the tool was AI-eligible but the
 	// requester kind clamped it to a human decision.
-	if (baseTier === 'ai' && tier !== 'ai') finished.clampedBy = 'agent:' + agentKind;
+	// Only when the agent policy is what actually stopped it. An unread script demotes the tier
+	// after clamping, so the old test blamed the requester kind for a decision the script reader
+	// made — the ledger said "the agent policy clamped this" about a call the policy never saw.
+	if (baseTier === 'ai' && tier !== 'ai' && clampByAgent(baseTier, agentKind, settings?.agentPolicy) !== 'ai') finished.clampedBy = 'agent:' + agentKind;
 	if (evidence.argsSummary !== undefined) finished.argsSummary = evidence.argsSummary;
 	if (evidence.argsTruncated === true) finished.argsTruncated = true;
 	// The whole command, not just its summary: the panel shows every line of what was
@@ -1292,7 +1302,12 @@ async function answerer(request, next) {
 	// AI facts travel with whatever the row carries at settle time. The aiNote branch below
 	// only fires when the reviewer answered *before* the human; on the handover path it never
 	// does, so keying off aiNote alone silently dropped aiSource from the ledger.
-	for (const key of ['aiSource', 'aiSkip', 'aiReason', 'aiRisk', 'aiLate', 'aiUsage', 'aiError']) {
+	// `scriptUnread` rides along with the label that names it: without the payload the ledger
+	// says "a script was unread" and cannot say which file or why, which is the one thing the
+	// human opening the row needs. `humanAsked` records that the options were on screen — it is
+	// pending-only state, so once the row settles nothing else can prove the human was asked,
+	// and the floating card's seating rule is unauditable without it.
+	for (const key of ['aiSource', 'aiSkip', 'aiReason', 'aiRisk', 'aiLate', 'aiUsage', 'aiError', 'scriptUnread', 'humanAsked']) {
 		if (row[key] !== undefined) finished[key] = row[key];
 	}
 	if (aiNote !== undefined) {

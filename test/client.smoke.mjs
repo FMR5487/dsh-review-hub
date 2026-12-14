@@ -32,6 +32,10 @@ function node(tag) {
 		children: [],
 		attrs: {},
 		setAttribute: function (name, value) { this.attrs[name] = value; },
+		getAttribute: function (name) { return this.attrs[name]; },
+		// The card wires its close button and its action buttons on the node itself.
+		addEventListener: function () {},
+		removeEventListener: function () {},
 		appendChild: function (child) { this.children.push(child); return child; },
 		remove: function () {},
 		click: function () {},
@@ -45,6 +49,9 @@ function makeDocument() {
 		head: { appendChild: function (el) { styleNodes.push(el); } },
 		body: { appendChild: function () {} },
 		createElement: node,
+		// svg needs the namespace call: the spinner inside the floating card is an SVG, and a stub
+		// without it fails before any text is reachable.
+		createElementNS: function (_ns, tag) { return node(tag); },
 		addEventListener: function () {},
 		hidden: false,
 	};
@@ -473,6 +480,24 @@ export const cases = [
 			assertEqual(bag.floatCandidateOf(seatRows, '', none).id, 'b', '交权后的未决行归浮层');
 			assertEqual(bag.floatCandidateOf([seatRows[2]], '', none).id, 'c', 'L0 高危必须出卡（以前被 aiSkip 吃掉）');
 			assertEqual(bag.floatCandidateOf([seatRows[3]], '', none), undefined, 'D 粗筛暂时不出卡');
+			// 脚本没读到是唯一一个「在这个卡上就能动手」的跳过：文件路径写错、文件不在，人能改。
+			// 之前它和别的跳过一样被挡在卡外，而提示卡又拒绝 humanAsked 行，整行彻底没有座位。
+			const unreadRow = [{ id: 'u', humanAsked: true, aiSkip: 'script-unread:missing', riskLevel: 'unknown', scriptUnread: [{ file: 'pnpm.mjs', why: 'missing' }] }];
+			assertEqual(bag.floatCandidateOf(unreadRow, '', none).id, 'u', '脚本没读到要出卡，即使不是高危');
+			assertEqual(bag.floatCandidateOf([{ id: 'v', humanAsked: true, aiSkip: 'policy:default', riskLevel: 'unknown' }], '', none), undefined, '别的跳过仍然不出卡');
+			// 出卡还不够：卡上必须说清是哪个文件、为什么没读到，否则人是在比插件更不知情的情况下做决定。
+			const tOf = (key, vars) => String(key) + (vars === undefined ? '' : JSON.stringify(vars));
+			await withDocument(async () => {
+				// aiReviewed 为真：AI 已经放弃（这正是被降级的原因），卡片不该还转圈。
+				const rendered = bag.buildFloatCard(tOf, Object.assign({}, unreadRow[0], { aiReviewed: true }));
+				const all = [];
+				const walk = (n) => { if (n === null || typeof n !== 'object') return; all.push(n); (Array.isArray(n.children) ? n.children : []).forEach(walk); };
+				walk(rendered);
+				const sub = all.find((c) => c && c.className === 'ah-card-sub');
+				assertTrue(sub !== undefined, '悬浮卡要有一个副标题位');
+				assertTrue(String(sub.textContent).includes('pnpm.mjs'), '副标题点名是哪个文件');
+				assertTrue(String(sub.textContent).includes('dock.pendingScriptUnread'), '副标题用「没读到」这句话，不是通用等待');
+			});
 			assertEqual(bag.floatCandidateOf([seatRows[4]], '', none), undefined, '已决的行没有卡');
 			assertEqual(bag.floatCandidateOf([{ id: 'x', humanAsked: true, sessionId: 'session-b' }], 'session-a', none), undefined, '别的会话不抢这个座位');
 			assertEqual(bag.floatCandidateOf([{ id: 'y', humanAsked: true }], 'session-a', none).id, 'y', '没有 sessionId 的老行算本会话');

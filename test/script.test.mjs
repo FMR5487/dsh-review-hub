@@ -290,6 +290,24 @@ export const cases = [
 		},
 	},
 	{
+		name: 'script: PowerShell 的调用运算符 & 后面是带引号的路径，引号不是文件名',
+		fn() {
+			// A real pnpm install (2026-12-14) was demoted to a human because the reader reported a
+			// file named `'` — the interpreter matched *inside* the quoted path, so the tail began
+			// at the closing quote of `node.exe` and the next word was a bare apostrophe.
+			const powershell = "try { & 'C:\\rt\\node\\node.exe' 'C:\\rt\\pnpm\\pnpm.mjs' install --filter x 2>&1 | Select-Object -Last 12 } finally { Pop-Location }";
+			const found = scriptsInCommand(powershell, 'C:/w');
+			assertEqual(found.length, 1, '只该认出一个脚本');
+			assertEqual(found[0].name, 'C:\\rt\\pnpm\\pnpm.mjs', '认出真正被跑的那个文件，且不带引号');
+			// The interpreter with no script after it runs nothing: it must not become a script name.
+			assertEqual(scriptsInCommand("& 'C:\\rt\\node\\node.exe' -v", 'C:/w').length, 0, '只看版本号，没有脚本');
+			// Quotes are syntax on both sides, and a word that is only quotes is not a file.
+			assertEqual(scriptsInCommand("& 'run.ps1'", 'C:/w')[0].name, 'run.ps1', '无解释器的裸脚本也去掉引号');
+			assertEqual(scriptsInCommand("& 'deploy.sh'", 'C:/w')[0].name, 'deploy.sh');
+			assertEqual(scriptArgumentsOf('node "a b.mjs"')[0], 'a b.mjs', '带空格的脚本名靠引号整体识别');
+		},
+	},
+	{
 		name: 'script: python -m 只认工作目录里的包，第三方不去猜',
 		fn() {
 			// A module in the working directory is `<cwd>/<pkg>/__main__.py`, one stat away. A
