@@ -502,6 +502,10 @@ export const cases = [
 			assertEqual(bag.floatCandidateOf([{ id: 'x', humanAsked: true, sessionId: 'session-b' }], 'session-a', none), undefined, '别的会话不抢这个座位');
 			assertEqual(bag.floatCandidateOf([{ id: 'y', humanAsked: true }], 'session-a', none).id, 'y', '没有 sessionId 的老行算本会话');
 			assertEqual(bag.floatCandidateOf([{ id: 'x', humanAsked: true }], '', new Set(['x'])), undefined, '关掉的卡不再回来');
+			// 这一行的脚本属于谁：台账按行自己的 sessionId 归档。用 store.sessionId（等于面板正在看的会话）
+			// 去要，就成了把一行的 id 配另一个会话，服务端只能回 no-row。
+			assertEqual(bag.scriptSessionOf({ id: 'a', sessionId: 'session-b' }), 'session-b', '行说自己是哪个会话就查哪个');
+			assertEqual(bag.scriptSessionOf({ id: 'a' }), String(bag.store.sessionId || ''), '没有 sessionId 的老行才退回面板的会话');
 			// AI 返回时间的显示口径：短用 ms，长用 s
 			assertEqual(bag.formatMs(840), '840ms');
 			assertEqual(bag.formatMs(1200), '1.2s');

@@ -3492,9 +3492,18 @@ window.__ModuleLoader__.load({
       notify();
     }
 
+    /** Which session to ask for one row's script: the row's own, which is how it was filed. */
+    function scriptSessionOf(row) {
+      if (row !== null && typeof row === 'object' && typeof row.sessionId === 'string' && row.sessionId !== '') return row.sessionId;
+      return String(store.sessionId || '');
+    }
     /** Open the script behind one card in the sidebar, falling back to the inline panel. */
     async function openScript(row) {
-      const sessionId = String(store.sessionId || '');
+      // The row names its own session, and that is the one its script was filed under. Using
+      // `store.sessionId` sent the id with whatever session the panel was watching — a different
+      // one the moment you switch tabs while a card is still up — and the server answered
+      // `no-row` for a row that was right there.
+      const sessionId = scriptSessionOf(row);
       if (sessionId === '' || row === null || typeof row !== 'object') return;
       const inline = sideAvailable !== true;
       await loadScript(sessionId, String(row.id || ''));
@@ -7839,6 +7848,7 @@ window.__ModuleLoader__.load({
         dockOrder: dockOrder,
         floatCandidateOf: floatCandidateOf,
         buildFloatCard: buildFloatCard,
+        scriptSessionOf: scriptSessionOf,
         formatMs: formatMs,
         store: store,
         isMerged: isMerged,
