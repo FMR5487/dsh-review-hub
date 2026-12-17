@@ -419,7 +419,11 @@ function scriptContentOf(row) {
 	// The ledger stores the name, not the path: the approval ran in a directory the row does not
 	// record. Resolving it now would be a guess, and a guess here opens the wrong file.
 	if (/[\\/]/.test(file) === false) {
-		const where = typeof row?.workspace === 'string' && row.workspace !== '' ? row.workspace : '';
+		// A finished row records the directory as `cwd`; `workspace` was the name the reader looked
+		// for, and nothing ever wrote it. Every row without an absolute `scriptHit.path` — 20 of the
+		// 28 script rows in the real ledger — therefore answered `no-path` and opened nothing.
+		const where = typeof row?.workspace === 'string' && row.workspace !== '' ? row.workspace
+			: (typeof row?.cwd === 'string' ? row.cwd : '');
 		if (where === '') return { ok: false, reason: 'no-path' };
 		file = where.replace(/[\\/]+$/, '') + (where.indexOf('\\') >= 0 ? '\\' : '/') + file;
 	}
@@ -938,7 +942,20 @@ export function createRoutes(deps) {
 					return;
 				}
 				const rows = (await store.query({ session, limit: 5000 })).entries;
-				const row = rows.find((item) => String(item.id) === id);
+				// The ledger is written when the request is *finished*, but the button lives on the
+				// card that is asking right now. Looking only in the ledger answered "no-row" for
+				// every pending approval — which is the one moment the human is actually looking at
+				// the card. Both seats are searched; the pending row wins because it is the live one.
+				const waiting = pendingView().find((item) => String(item.id) === id
+					&& (typeof item.sessionId !== 'string' || item.sessionId === session));
+				// A pending row carries no workspace: that field is written on the finished row (`cwd`).
+				// Without one, a bare script name has nothing to resolve against and the viewer answers
+				// `no-path` on the very card that shows the icon.
+				let base = waiting;
+				if (base !== undefined && base.workspace === undefined && typeof deps.workspaceOf === 'function') {
+					base = Object.assign({}, base, { workspace: String(deps.workspaceOf(session) || base.cwd || '') });
+				}
+				const row = base ?? rows.find((item) => String(item.id) === id);
 				if (row === undefined) {
 					sendJson(res, 200, { ok: false, reason: 'no-row' });
 					return;

@@ -23,6 +23,39 @@ const row = (over) => Object.assign({ id: 'r', ts: Date.now(), sessionId: 's1', 
 
 export const cases = [
 	{
+		name: '看脚本：还没决定的那一行也能打开它自己要跑的脚本',
+		async fn() {
+			const root = await freshRoot('routes-script-pending');
+			// A real file on disk: the viewer reads it now rather than replaying a copy.
+			const script = join(root, 'build.mjs');
+			writeFileSync(script, 'const a = 1;\nrmSync(target);\n', 'utf8');
+			const store = createStore({ root });
+			const routes = createRoutes({
+				store,
+				version: '9.9.9',
+				settings: () => store.settingsSnapshot(),
+				// Still waiting: never recorded, which is exactly the state the card is in when the
+				// human clicks the icon.
+				pendingView: () => [{
+					id: 'p9',
+					sessionId: 's1',
+					toolName: 'ops_bash',
+					runsScript: true,
+					scriptDigest: 'script contents (build.mjs, 2 lines, 0 KB):',
+				}],
+				workspaceOf: () => root,
+			});
+			const byPath = new Map(routes.map((route) => [route.path, route.handler]));
+			const out = await callRoute(byPath.get(ROUTES.script), { url: ROUTES.script + '?session=s1&id=p9' });
+			assertEqual(out.json.ok, true, '待决行必须能打开，否则图标点了就是「读取失败（no-row）」');
+			assertTrue(out.json.text.indexOf('rmSync') > 0, '读到的必须是真文件内容');
+			assertTrue(String(out.json.file).endsWith('build.mjs'), '文件名照台账回填');
+			// Another session's pending row is not this session's business.
+			const other = await callRoute(byPath.get(ROUTES.script), { url: ROUTES.script + '?session=s2&id=p9' });
+			assertEqual(other.json.reason, 'no-row', '别的会话的待决行不给看');
+		},
+	},
+	{
 		name: '判定回放：/prompt 用台账行重算报文，未留存的段落只报字符数',
 		async fn() {
 			const { store, byPath } = await harness('routes-prompt');
@@ -391,6 +424,19 @@ export const cases = [
 			assertEqual(out.json.line, 3, '行号对得上就用它');
 			assertEqual(out.json.stale, true, '必须标明这是现在的内容');
 			assertEqual(out.json.text.indexOf('fs.rmSync') > 0, true, '正文在里面');
+		},
+	},	{
+		name: '/script：台账行带的是 cwd 不是 workspace，照样要能定位到文件',
+		async fn() {
+			// 真实台账里 28 条跑过脚本的行，有 20 条没有绝对 scriptHit.path，只能靠目录 + 文件名
+			// 拼出来；而这些行带的是 `cwd`。只认 `workspace` 的话，那 20 条全是 no-path。
+			const ws = await freshRoot('route-script-cwd-ws');
+			writeFileSync(join(ws, 'build.js'), 'const a = 1;\n', 'utf8');
+			const { store, byPath } = await harness('routes-script-cwd');
+			await store.record(row({ id: 'c1x', cwd: ws, runsScript: true, scriptHit: { file: 'build.js', line: 1, rule: 'delete', text: 'const a = 1;' } }));
+			const out = await callRoute(byPath.get(ROUTES.script), { url: ROUTES.script + '?session=s1&id=c1x' });
+			assertEqual(out.json.ok, true, 'cwd 就是那一行的目录，必须用它');
+			assertTrue(String(out.json.file).endsWith('build.js'), '路径要从 cwd 拼出来');
 		},
 	},
 	{
