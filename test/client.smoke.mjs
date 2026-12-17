@@ -505,6 +505,18 @@ export const cases = [
 			// 这一行的脚本属于谁：台账按行自己的 sessionId 归档。用 store.sessionId（等于面板正在看的会话）
 			// 去要，就成了把一行的 id 配另一个会话，服务端只能回 no-row。
 			assertEqual(bag.scriptSessionOf({ id: 'a', sessionId: 'session-b' }), 'session-b', '行说自己是哪个会话就查哪个');
+			// 「AI 通过」的卡以前只有工具名和命令，副标题是时间戳——结论给了，理由没给。
+			// 人只能选择信或不信，而这正是审批卡存在的意义所在。
+			const withReason = bag.hintSubOf({ ts: 0, aiReason: '只读列目录，没有写入目标' });
+			assertEqual(withReason, '只读列目录，没有写入目标', '通过的理由要出现在卡上');
+			const stamped = bag.hintSubOf({ ts: new Date(2026, 11, 17, 12, 5, 6).getTime(), aiReason: '只读' });
+			assertTrue(stamped.indexOf('只读') === 0, '理由在前');
+			assertTrue(stamped.indexOf('12-17 12:05:06') > 0, '时间还在，排在理由后面');
+			// 诊断串不是理由：把它们当理由印出来，就是拿内部错误当解释给用户看。
+			assertEqual(bag.hintSubOf({ ts: 0, aiReason: 'reviewer ended with max-tokens' }), '', '诊断串没有时间就什么都不印');
+			assertEqual(bag.hintSubOf({ ts: new Date(2026, 11, 17, 12, 5, 6).getTime(), aiReason: 'no llm service' }), '12-17 12:05:06', '只剩时间时退回时间戳');
+			assertEqual(bag.hintSubOf({ ts: 0 }), '', '没有理由也没有时间就是空，不是 undefined');
+			assertEqual(bag.hintSubOf(null), '', '没有行也不炸');
 			assertEqual(bag.scriptSessionOf({ id: 'a' }), String(bag.store.sessionId || ''), '没有 sessionId 的老行才退回面板的会话');
 			// AI 返回时间的显示口径：短用 ms，长用 s
 			assertEqual(bag.formatMs(840), '840ms');

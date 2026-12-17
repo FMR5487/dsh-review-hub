@@ -1392,6 +1392,24 @@ window.__ModuleLoader__.load({
       return false;
     }
 
+    /**
+     * The second line of a decided-card: the reviewer's reason, then when it happened.
+     *
+     * The card used to print the timestamp alone, so a green "AI 通过" chip came with a command
+     * and nothing else — the one thing worth reading (what the reviewer actually checked) was
+     * missing. A verdict without its reason asks the human to either trust it or re-derive it.
+     *
+     * The reason is dropped, not summarised, when it is really a diagnostic (`isDescription`),
+     * and a row whose reviewer never spoke keeps the plain stamp rather than an empty lead-in.
+     */
+    function hintSubOf(entry) {
+      const stamp = stampOf(entry !== null && entry !== undefined ? entry.ts : 0);
+      const reason = entry !== null && typeof entry === 'object' && isDescription(entry.aiReason) ? entry.aiReason : '';
+      if (reason === '') return stamp;
+      const trimmed = reason.length > 120 ? reason.slice(0, 120) + '…' : reason;
+      return stamp === '' ? trimmed : trimmed + ' · ' + stamp;
+    }
+
     function pushHint(kind, entry) {
       const ttl = hintMsOf(kind);
       const now = Date.now();
@@ -1843,6 +1861,11 @@ window.__ModuleLoader__.load({
     const NOT_A_DESCRIPTION = [
       'reviewer reply was not a verdict',
       'reviewer failed:',
+      // How the reviewer stopped, in the log's own words ('reviewer ended with max-tokens').
+      // `reviewerFailureText` translates these for the detail panel; left off this list they
+      // were also offered as the verdict's *reason*, so "why did it pass" could answer with a
+      // truncated response code (2026-12-17).
+      'reviewer ended with ',
       'reviewer circuit open',
       'per-turn review budget spent',
       'no llm service',
@@ -4721,7 +4744,7 @@ window.__ModuleLoader__.load({
           // same "会话 …ab12cd" shorthand the other-session card falls back to.
           sub: asking
             ? (String(entry.title || '') !== '' ? String(entry.title) : '会话 …' + String(entry.sessionId).slice(-6))
-            : stampOf(entry.ts),
+            : hintSubOf(entry),
           extra: [
             // Nothing to paste for a question: it is answered in the conversation, not copied.
             asking ? null : iconButton('copy', copyText === 'copied' ? t('dock.copied') : (copyText === 'copyFailed' ? t('dock.copyFailed') : t('dock.copy')), function () { copyEntry(entry); }, copyText === 'copied' ? 'ah-icon-ok' : ''),
@@ -7849,6 +7872,7 @@ window.__ModuleLoader__.load({
         floatCandidateOf: floatCandidateOf,
         buildFloatCard: buildFloatCard,
         scriptSessionOf: scriptSessionOf,
+        hintSubOf: hintSubOf,
         formatMs: formatMs,
         store: store,
         isMerged: isMerged,
