@@ -517,6 +517,26 @@ export const cases = [
 			assertEqual(bag.hintSubOf({ ts: new Date(2026, 11, 17, 12, 5, 6).getTime(), aiReason: 'no llm service' }), '12-17 12:05:06', '只剩时间时退回时间戳');
 			assertEqual(bag.hintSubOf({ ts: 0 }), '', '没有理由也没有时间就是空，不是 undefined');
 			assertEqual(bag.hintSubOf(null), '', '没有行也不炸');
+			// 图4：8 张「规则放行 · plugin_manager · list_plugins」卡几乎一样，把别的卡挤下了 dock。
+			const dupHint = (id, ts, extra) => Object.assign({
+				id: 'h-' + id, kind: 'rule', ts: ts,
+				entry: Object.assign({ id: id, ts: ts, toolName: 'plugin_manager', argsText: '{"action":"list_plugins"}', decidedBy: 'rule' }, extra || {}),
+			}, {});
+			const many = bag.hintGroups([dupHint('a', 1), dupHint('b', 2), dupHint('c', 3)]);
+			assertEqual(many.length, 1, '同一个操作放行三次是一张卡');
+			assertEqual(many[0].count, 3, '合并后要说清代表几条');
+			assertEqual(many[0].hint.entry.id, 'c', '卡上用最新那一条，理由才是最近的');
+			assertEqual(many[0].ids.length, 3, '关掉它要能关掉整组');
+			// 合并的边界：只是工具名相同的两件事不能并成一件。
+			assertEqual(bag.hintGroups([dupHint('a', 1), dupHint('b', 2, { argsText: '{"action":"list_bundles"}' })]).length, 2, '参数不同就是两件事');
+			assertEqual(bag.hintGroups([dupHint('a', 1), dupHint('b', 2, { decidedBy: 'ai' })]).length, 2, '谁决定的不同就不合并');
+			assertEqual(bag.hintGroups([dupHint('a', 1, { aiReason: '只读' }), dupHint('b', 2, { aiReason: '改了配置' })]).length, 2, '理由不同的两次不该并成一张');
+			// 没有 id 的行没有身份可言，合并它们等于凭空断言两条是同一次。
+			const noId = [1, 2].map((n) => ({ id: '', kind: 'rule', ts: n, entry: { ts: n, toolName: 'x', decidedBy: 'rule' } }));
+			assertEqual(bag.hintGroups(noId).length, 2, '没有 id 的行不合并');
+			// 合并只在展示层：合并前后能数到的行数不变。
+			assertEqual(bag.hintGroups([dupHint('a', 1), dupHint('b', 2)]).reduce((sum, g) => sum + g.count, 0), 2, '合并不吞行');
+			assertEqual(bag.hintGroups([]).length, 0, '空列表不炸');
 			assertEqual(bag.scriptSessionOf({ id: 'a' }), String(bag.store.sessionId || ''), '没有 sessionId 的老行才退回面板的会话');
 			// AI 返回时间的显示口径：短用 ms，长用 s
 			assertEqual(bag.formatMs(840), '840ms');

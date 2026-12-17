@@ -279,6 +279,9 @@ window.__ModuleLoader__.load({
       'band.hardRisk': '高危操作，未进 AI 审查（命中 {rule}）',
       'band.noAdvice': 'AI 未给出意见，请自行判断',
       'dock.copy': '复制',
+      // 「同一个操作又放行了一次」：合并后的卡要说清它代表几条，否则看到一行的人
+      // 会以为只发生过一次。
+      'dock.hintRepeat': '× {count} 次',
       'dock.copied': '已复制',
       'dock.copyFailed': '复制失败',
       'dock.otherChip': '其他会话',
@@ -697,6 +700,7 @@ window.__ModuleLoader__.load({
       'band.hardRisk': 'Hard risk, never sent to the reviewer ({rule})',
       'band.noAdvice': 'No reviewer advice; judge it yourself',
       'dock.copy': 'Copy',
+      'dock.hintRepeat': '× {count} times',
       'dock.copied': 'Copied',
       'dock.copyFailed': 'Copy failed',
       'dock.otherChip': 'Other session',
@@ -1402,12 +1406,51 @@ window.__ModuleLoader__.load({
      * The reason is dropped, not summarised, when it is really a diagnostic (`isDescription`),
      * and a row whose reviewer never spoke keeps the plain stamp rather than an empty lead-in.
      */
-    function hintSubOf(entry) {
+    function hintSubOf(entry, repeat, t) {
+      const say = typeof t === 'function' ? t : translator({ locale: undefined });
       const stamp = stampOf(entry !== null && entry !== undefined ? entry.ts : 0);
       const reason = entry !== null && typeof entry === 'object' && isDescription(entry.aiReason) ? entry.aiReason : '';
-      if (reason === '') return stamp;
       const trimmed = reason.length > 120 ? reason.slice(0, 120) + '…' : reason;
-      return stamp === '' ? trimmed : trimmed + ' · ' + stamp;
+      // The count goes before the stamp: it is the newest fact about the card and the one that
+      // says why five identical lines are now one.
+      const parts = [trimmed, Number(repeat) > 1 ? say('dock.hintRepeat', { count: String(repeat) }) : '', stamp];
+      return parts.filter(function (part) { return part !== ''; }).join(' · ');
+    }
+
+    /**
+     * The same thing allowed again: `plugin_manager · list_plugins` six times in twenty seconds
+     * drew six identical cards, and eight of those pushed everything else off the dock.
+     *
+     * Cards are grouped by what the row *is* — tool, arguments, decider — never by time, because
+     * two different commands one second apart are two different facts. This is display only: the
+     * ledger keeps every row and the counters read the ledger, so nothing is lost or miscounted
+     * by hiding a repeat. The group still says how many, and the newest row is the one shown, so
+     * the reason and the copy button describe the most recent occurrence.
+     *
+     * Rows with no id are never grouped: there is nothing to tell apart two of them.
+     */
+    function hintGroups(hints) {
+      const groups = [];
+      const byKey = new Map();
+      for (const hint of Array.isArray(hints) ? hints : []) {
+        if (hint === null || typeof hint !== 'object') continue;
+        const entry = hint.entry !== null && typeof hint.entry === 'object' ? hint.entry : {};
+        const id = String(entry.id ?? '');
+        const key = id === '' ? '' : [String(hint.kind || ''), String(entry.toolName || ''), String(entry.argsText ?? entry.argsSummary ?? ''), String(entry.decidedBy || ''), String(entry.aiReason || ''), String(entry.outcome || '')].join('\u0000');
+        const member = { hint: hint, count: 1, ids: [String(hint.id ?? '')], first: hint };
+        if (key === '') { groups.push(member); continue; }
+        const seen = byKey.get(key);
+        if (seen === undefined) {
+          byKey.set(key, member);
+          groups.push(member);
+        } else {
+          seen.count += 1;
+          seen.ids.push(String(hint.id ?? ''));
+          // dockOrder() sorts the cards by their hint's ts, so the group keeps the newest one.
+          if ((Number(hint.ts) || 0) >= (Number(seen.hint.ts) || 0)) seen.hint = hint;
+        }
+      }
+      return groups;
     }
 
     function pushHint(kind, entry) {
@@ -4709,7 +4752,10 @@ window.__ModuleLoader__.load({
       // Whatever put these cards in the store, one of them has a deadline, so something must
       // repaint when it passes. Idempotent: it returns at once when the ticker is already running.
       armHintTicker(view.hints);
-      for (const hint of view.hints) {
+      // Six `plugin_manager · list_plugins` cards in twenty seconds is one fact, not six. The
+      // loop keeps its body untouched and walks one representative per group instead.
+      for (const group of hintGroups(view.hints)) {
+        const hint = group.hint;
         // A card whose ring has run out is gone, whether or not the ticker has caught up: the
         // ring is a promise, and a fully drained ring over a card still on screen breaks it.
         if (hintExpired(hint, Date.now())) continue;
@@ -4729,8 +4775,11 @@ window.__ModuleLoader__.load({
         // "this card goes away on its own", drawn instead of written.
         // A hint may carry its own lifetime (a question bounded by the call that asked it).
         const ttl = Number(hint.ttl) > 0 ? Number(hint.ttl) : hintMsOf(hint.kind);
+        // Dismissing a merged card dismisses what it merged: dropping only the representative
+        // would leave the other five to regroup and come straight back as a card of five.
+        const groupIds = group.ids.length > 1 ? group.ids : [hint.id];
         const dismissHint = function () {
-          store.hints = store.hints.filter(function (item) { return item.id !== hint.id; });
+          store.hints = store.hints.filter(function (item) { return groupIds.indexOf(item.id) < 0; });
           notify();
         };
         timed.push({ ts: Number(hint.ts) || Number(entry.ts) || 0, node: cardNode({
@@ -4744,7 +4793,7 @@ window.__ModuleLoader__.load({
           // same "会话 …ab12cd" shorthand the other-session card falls back to.
           sub: asking
             ? (String(entry.title || '') !== '' ? String(entry.title) : '会话 …' + String(entry.sessionId).slice(-6))
-            : hintSubOf(entry),
+            : hintSubOf(entry, group.count, t),
           extra: [
             // Nothing to paste for a question: it is answered in the conversation, not copied.
             asking ? null : iconButton('copy', copyText === 'copied' ? t('dock.copied') : (copyText === 'copyFailed' ? t('dock.copyFailed') : t('dock.copy')), function () { copyEntry(entry); }, copyText === 'copied' ? 'ah-icon-ok' : ''),
@@ -7873,6 +7922,7 @@ window.__ModuleLoader__.load({
         buildFloatCard: buildFloatCard,
         scriptSessionOf: scriptSessionOf,
         hintSubOf: hintSubOf,
+        hintGroups: hintGroups,
         formatMs: formatMs,
         store: store,
         isMerged: isMerged,
