@@ -2608,22 +2608,24 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Where the conversation column actually is, measured from the dock we already have.
+     * The width the dock would have inside a container of `inner` px.
      *
-     * The overlay has to sit on the conversation, not on the window: with a left sidebar
-     * open, "centred in the viewport" is visibly off-centre from the chat. The dock is
-     * the one node we own that is laid out exactly like the composer, so it is both the
-     * column's x/width and the anchor for "top of the conversation".
+     * `.ah-dock` is `width:100%; max-width:calc(content + (clearance + 16) * 2); margin:0 auto`,
+     * so the box it *would* have is this number. It exists as a function because there is one
+     * case where the dock has no box to read (see `describeSeatAnchor`).
      */
-    function describeDockAnchor(node) {
-      if (node === null || node === undefined || typeof node.getBoundingClientRect !== 'function') return null;
-      // A hidden window defers layout, so the measurement is a zero rather than an answer.
-      if (typeof document !== 'undefined' && document.hidden === true) return null;
-      if (node.isConnected === false) return null;
-      const rect = node.getBoundingClientRect();
-      if (rect.width <= 0) return null;
+    function columnWidthOf(inner, contentWidth, clearance) {
+      const cw = Number.isFinite(contentWidth) && contentWidth > 0 ? contentWidth : 920;
+      const cl = Number.isFinite(clearance) && clearance >= 0 ? clearance : 16;
+      const cap = cw + (cl + 16) * 2;
+      const room = Number.isFinite(inner) && inner > 0 ? inner : 0;
+      return Math.min(room, cap);
+    }
+
+    /** The top of the conversation viewport: the first scrolling ancestor, or the column top. */
+    function columnTopOf(node, rect) {
       let top = 0;
-      let walk = node.parentElement;
+      let walk = node === null || node === undefined ? null : node.parentElement;
       const view = typeof window === 'undefined' ? null : window;
       while (walk !== null && walk !== undefined && walk !== document.body && view !== null) {
         const style = view.getComputedStyle(walk);
@@ -2638,7 +2640,73 @@ window.__ModuleLoader__.load({
       // column. Placing it just above the dock made it read as the dock hint card, which is
       // exactly the seat this card must not look like.
       if (top === 0) top = Math.max(8, Math.min(96, rect.top - 16));
-      return { left: rect.left, width: rect.width, top: top };
+      return top;
+    }
+
+    /**
+     * The conversation column while the dock has no box to measure.
+     *
+     * When an approval is pending the host renders `ApprovalPanel` into `conversation.composer`
+     * and hides that chain's fallback — our `composerBar`, where the dock lives — with
+     * `display:none`. The dock stays connected (so the walk up still finds the scrolling
+     * ancestor) but `getBoundingClientRect()` answers 0, `describeDockAnchor` returned null, and
+     * `adoptAnchor` kept the last value: the card kept whatever width it had when the approval
+     * arrived, no matter how the window or the sidebar moved, and only changed the instant the
+     * approval ended and the dock came back (2026-12-20).
+     *
+     * `[data-composer-seat]` is the host's wrapper around that chain and is never hidden, so it
+     * is the ruler for this case. The width is not guessed — it is the dock's own stylesheet
+     * rule evaluated against the seat, with the host's `--dsh-chat-content-width` and
+     * `--dsh-composer-side-clearance` read off the element.
+     */
+    function describeSeatAnchor(dock) {
+      const seat = seatOf(dock);
+      if (seat === null || typeof seat.getBoundingClientRect !== 'function') return null;
+      const rect = seat.getBoundingClientRect();
+      if (rect.width <= 0) return null;
+      const view = typeof window === 'undefined' ? null : window;
+      const style = view === null || view === undefined || typeof view.getComputedStyle !== 'function'
+        ? null
+        : view.getComputedStyle(seat);
+      const read = function (name) {
+        if (style === null || typeof style.getPropertyValue !== 'function') return NaN;
+        return parseFloat(String(style.getPropertyValue(name) || ''));
+      };
+      const width = columnWidthOf(rect.width, read('--dsh-chat-content-width'), read('--dsh-composer-side-clearance'));
+      if (width <= 0) return null;
+      // `margin:0 auto` — the dock is centred inside the seat, so the card is too.
+      const left = rect.left + (rect.width - width) / 2;
+      return { left: left, width: width, top: columnTopOf(dock, rect) };
+    }
+
+    /** The host's wrapper around the composer chain, found by walking up from the dock. */
+    function seatOf(node) {
+      let seat = node === null || node === undefined ? null : node.parentElement;
+      while (seat !== null && seat !== undefined) {
+        if (typeof seat.hasAttribute === 'function' && seat.hasAttribute('data-composer-seat') === true) return seat;
+        seat = seat.parentElement;
+      }
+      return null;
+    }
+
+    /**
+     * Where the conversation column actually is, measured from the dock we already have.
+     *
+     * The overlay has to sit on the conversation, not on the window: with a left sidebar
+     * open, "centred in the viewport" is visibly off-centre from the chat. The dock is
+     * the one node we own that is laid out exactly like the composer, so it is both the
+     * column's x/width and the anchor for "top of the conversation".
+     */
+    function describeDockAnchor(node) {
+      if (node === null || node === undefined || typeof node.getBoundingClientRect !== 'function') return null;
+      // A hidden window defers layout, so the measurement is a zero rather than an answer.
+      if (typeof document !== 'undefined' && document.hidden === true) return null;
+      if (node.isConnected === false) return null;
+      const rect = node.getBoundingClientRect();
+      // No box: the composer chain is covered by the host's approval panel. The seat is the
+      // only ruler left — and the one that keeps the card the width of the column.
+      if (rect.width <= 0) return describeSeatAnchor(node);
+      return { left: rect.left, width: rect.width, top: columnTopOf(node, rect) };
     }
 
     /**
@@ -4308,11 +4376,16 @@ window.__ModuleLoader__.load({
         if (view !== null && typeof view.addEventListener === 'function') view.addEventListener('resize', onResize);
         document.addEventListener('visibilitychange', onVisibility);
         // The dock's box changes when the sidebar opens without any window resize at all.
+        // And while an approval is pending the dock is `display:none` — it has no box at all,
+        // so the seat above it is what actually resizes when the sidebar opens. Both are
+        // watched: the dock for the normal case, the seat for the one where it is hidden.
         let observer = null;
         const host = dockRef.current;
         if (host !== null && host !== undefined && typeof ResizeObserver !== 'undefined') {
           observer = new ResizeObserver(function () { remeasure(); });
           observer.observe(host);
+          const seat = seatOf(host);
+          if (seat !== null && seat !== host) observer.observe(seat);
         }
         return function () {
           for (const frame of frames) cancelAnimationFrame(frame);
@@ -7895,6 +7968,10 @@ window.__ModuleLoader__.load({
         reviewFailureOf: reviewFailureOf,
         needsFold: needsFold,
         adoptAnchor: adoptAnchor,
+        columnWidthOf: columnWidthOf,
+        describeDockAnchor: describeDockAnchor,
+        describeSeatAnchor: describeSeatAnchor,
+        seatOf: seatOf,
         expiresAtOf: expiresAtOf,
         cardNode: cardNode,
         countdownRing: countdownRing,

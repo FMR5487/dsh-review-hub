@@ -758,6 +758,58 @@ export const cases = [
 			assertEqual(bag.adoptAnchor(null).width, 1000, '量不到时保留上一次');
 			assertEqual(bag.adoptAnchor(undefined).width, 1000, '未定义同样保留');
 			assertEqual(bag.adoptAnchor({ left: 300, width: 700, top: 76 }).width, 700, '真变了就换');
+			// 审批挂起时宿主把 composerBar（我们 dock 所在的那条链）设成 display:none，
+			// dock 的盒子变成 0 —— 于是宽度被冻结在审批前的值，直到审批结束才跳一下。
+			// 列宽公式：width:100%; max-width:calc(content + (clearance + 16) * 2); margin:0 auto。
+			assertEqual(bag.columnWidthOf(993, 680, 16), 744, '实测：seat 993 / content 680 → dock 744');
+			assertEqual(bag.columnWidthOf(385, 680, 16), 385, '容器比上限窄时取容器');
+			assertEqual(bag.columnWidthOf(2000, 920, 16), 984, '容器更宽时取上限');
+			assertEqual(bag.columnWidthOf(993, NaN, NaN), 984, '读不到变量退回 920/16 的默认上限（920+32×2=984）');
+			assertEqual(bag.columnWidthOf(0, 680, 16), 0, '容器为 0 就是 0（量不到）');
+			// 没有 box 的 dock：走 seat 这条备用标尺，而不是返回 null 把宽度冻住。
+			await withDocument(async function () {
+				const seat = {
+					hasAttribute: function (n) { return n === 'data-composer-seat'; },
+					getBoundingClientRect: function () { return { left: 280, top: 664, width: 993, height: 136 }; },
+					parentElement: null,
+				};
+				const hiddenDock = {
+					isConnected: true,
+					getBoundingClientRect: function () { return { left: 0, top: 0, width: 0, height: 0 }; },
+					parentElement: seat,
+				};
+				const view = { getComputedStyle: function () { return { getPropertyValue: function (n) { return n === '--dsh-chat-content-width' ? '680px' : '16px'; }, overflowY: 'visible' }; } };
+				globalThis.window = view;
+				try {
+					assertEqual(bag.seatOf(hiddenDock) === seat, true, '从 dock 往上找得到宿主那层 seat');
+					const viaSeat = bag.describeSeatAnchor(hiddenDock);
+					assertEqual(viaSeat.width, 744, 'dock 没盒子时用 seat 算列宽，不是 null');
+					assertEqual(viaSeat.left, 280 + (993 - 744) / 2, 'margin:0 auto —— 卡片在 seat 里居中');
+					assertEqual(viaSeat.top, 96, '顶部按列顶算（短对话夹到 96）');
+					// 这是回归点：旧行为是 width<=0 直接 return null。
+					const viaDock = bag.describeDockAnchor(hiddenDock);
+					assertEqual(viaDock === null, false, 'dock 没盒子时 describeDockAnchor 不该返回 null');
+					assertEqual(viaDock.width, 744, '并且宽度就是列宽');
+				} finally {
+					globalThis.window = undefined;
+				}
+			});
+			// 正常情况没变：dock 有盒子就还是用 dock。
+			await withDocument(async function () {
+				const seat = {
+					hasAttribute: function (n) { return n === 'data-composer-seat'; },
+					getBoundingClientRect: function () { return { left: 280, top: 664, width: 993, height: 136 }; },
+					parentElement: null,
+				};
+				const dock = {
+					isConnected: true,
+					getBoundingClientRect: function () { return { left: 405, top: 607, width: 744, height: 57 }; },
+					parentElement: seat,
+				};
+				const got = bag.describeDockAnchor(dock);
+				assertEqual(got.width, 744, 'dock 有盒子时照旧用 dock');
+				assertEqual(got.left, 405, '照旧');
+			});
 			// A body is printed as itself, minus the blank rows it happens to start or end with:
 			// `pre-wrap` would otherwise open the row with two empty lines. Interior blanks stay —
 			// they are part of the code.

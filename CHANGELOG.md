@@ -4,6 +4,28 @@
 
 1.6.0 之后的三件事，见 `docs/todo.md`。
 
+### 修：审批挂起时悬浮卡宽度不再冻结
+
+你记得的那个现象是真的：**有审批时宽度不动，审批一结束的瞬间跳一下**。
+
+宿主把 composer 渲染成一条带 fallback 的 overlay 链（`conversation.composer`，
+`overlay: true`），审批面板被选中时，`renderChainResult` 把 fallback 设成
+`display: none`——而 `.ah-dock` 就在那条 fallback 里。于是审批期间：
+
+- dock 还在 DOM 里（所以往上找滚动祖先仍然找得到），但 `getBoundingClientRect()` 返回 0；
+- `describeDockAnchor` 见 `width <= 0` 返回 `null`，`adoptAnchor` 保留上一次的锚点；
+- 宽度就冻在审批到来时的那个值，之后窗口或侧栏怎么变都不动；
+- 审批结束、dock 重新有盒子，锚点才量得到 → 宽度立刻跳回当前列宽。
+
+现在 dock 没有盒子时改用宿主**始终可见**的 `[data-composer-seat]` 当标尺：宽度不是猜的，
+是把 `.ah-dock` 自己的样式规则（`width:100%`、`max-width:calc(content + (clearance+16)*2)`、
+`margin:0 auto`）代进 seat，并读 seat 上的 `--dsh-chat-content-width` 与
+`--dsh-composer-side-clearance`；ResizeObserver 也同时盯住 seat（被 `display:none` 的 dock
+不会因侧栏开关而触发 resize）。
+
+实测数字对得上：seat 993 → content 680 → 卡宽 744、left 404.5，与无审批时量到的 dock 完全一致。
+
+**宿主改名就退化成旧行为**（量不到 → 保留旧锚点），不会更糟。
 ### 修：真实审批被静默降级（2026-12-14 那天全部走人工）
 
 一条真的 `pnpm install` 从没到过评审，而台账把原因记成了另一件事。
