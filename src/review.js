@@ -402,8 +402,17 @@ async function collect(llm, prompt, timeoutMs, route, extra, onChunk, outer, not
 						break;
 					}
 					if (chunk?.type === 'usage' && usage === undefined) usage = readUsage(chunk.usage);
+					// Only the answer is the verdict. The host's stream (0.3.0-rc.2 onwards) also
+					// carries `reasoning-delta` chunks — the model's thinking — and `textOf` happily
+					// read `chunk.text` off those too, so the thinking was glued in front of the JSON.
+					// Then `firstJsonObject` picked the first `{` it saw: a brace in the reasoning
+					// turned a good verdict into `unparsed`, and a JSON-shaped sentence in the
+					// reasoning could be read as the verdict itself. Reasoning is never the answer.
+					if (chunk?.type === 'reasoning' || chunk?.type === 'reasoning-delta') continue;
 					text += typeof chunk?.delta?.text === 'string' ? chunk.delta.text : textOf(chunk);
-					if (typeof chunk?.block?.text === 'string') blockText = chunk.block.text;
+					// Same rule for the assembled-block fallback: a `block-end` for a reasoning block
+					// also carries `block.text`, and that is thinking, not the verdict.
+					if (chunk?.block?.type !== 'reasoning' && typeof chunk?.block?.text === 'string') blockText = chunk.block.text;
 				}
 				// Some hosts only publish the assembled block; use it when the deltas look empty.
 				if (text.trim() === '' && blockText !== '') text = blockText;

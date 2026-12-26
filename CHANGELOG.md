@@ -4,6 +4,35 @@
 
 1.6.0 之后的三件事，见 `docs/todo.md`。
 
+### 修：AI 判决被思考块污染（宿主 0.3.0-rc.2 起）
+
+宿主升级到 0.3.0-rc.2 之后，审批里 `aiSource=error / unparsed` 的比例明显上来了。
+真正的变化是宿主开始发 `reasoning-delta` 块（模型在想什么）。
+
+`collect()` 里那一行是：
+
+```js
+text += typeof chunk?.delta?.text === 'string' ? chunk.delta.text : textOf(chunk);
+```
+
+`textOf` 认 `text`/`delta`/`content` 这些键都能读成字符串，而 `reasoning-delta` 的载荷就是 `chunk.text`。
+于是**模型的思考被拼在了判决 JSON 前面**，接着 `firstJsonObject` 抓的是全文第一个 `{`：
+
+- 思考里出现一个花括号 → 抓到一个解析不了的片段 → `unparsed`（「AI 没给出判决」）；
+- 思考里出现一句像判决的 JSON → **被当成判决**，真正的那句被忽略。
+
+实测（探针，同一份 stream）：
+
+| 思考内容 | 修前 | 修后 |
+|---|---|---|
+| `…{"a":1} so I am unsure.` | `unparsed` | `allow`（真判决） |
+| `Maybe it is fine: {"decision":"allow"…}` + 真判决 `ask/high` | `allow/low` | `ask/high` |
+
+第二行是最坏的：安全的那一票变成了反的。
+
+**修法**：`reasoning` / `reasoning-delta` 块不参与判决文本；`block-end` 里 `block.type === 'reasoning'` 的 `block.text` 同样跳过。
+
+**旁证**：升级后成功判决的 `completionTokens` 分布 p90 从 559 涨到 1655 —— 正是思考块开始被计进「输出」的迹象。
 ### 修：审批挂起时悬浮卡宽度不再冻结
 
 你记得的那个现象是真的：**有审批时宽度不动，审批一结束的瞬间跳一下**。

@@ -215,4 +215,50 @@ export const cases = [
 			assertEqual(none.user.indexOf('NOT SHOWN'), -1);
 		},
 	},
+	{
+		name: 'review: 思考块（reasoning-delta）不是判决 —— 宿主 0.3.0-rc.2 起会发',
+		async fn() {
+			// The host's stream carries `reasoning-delta` chunks alongside `text-delta`. `textOf`
+			// reads `chunk.text` off any object, so the model's thinking was glued in front of the
+			// verdict JSON. A brace in the thinking turned a good verdict into `unparsed`; a
+			// JSON-shaped sentence in the thinking could be read as the verdict itself.
+			const withReasoning = (reasonText, answerText) => ({
+				async *stream() {
+					yield { type: 'reasoning-delta', index: 0, text: reasonText };
+					yield { type: 'text-delta', index: 1, text: answerText };
+					yield { type: 'finish', reason: { kind: 'stop' } };
+				},
+			});
+			const reviewer = createReviewer({
+				getLlm: () => withReasoning('The payload looks like {"a":1} so I am unsure.', '{"decision":"allow","risk":"low","reason":"read only"}'),
+				getSettings: () => settings(),
+			});
+			const verdict = await reviewer.review({ sessionId: 's1', toolName: 'ops_bash', cacheKey: 'r1' });
+			assertEqual(verdict.decision, 'allow', '思考里的花括号不该把判决弄成 unparsed');
+			assertEqual(verdict.source, 'ai', '仍然是 AI 判决');
+			assertEqual(verdict.reason, 'read only', '理由取自判决，不是思考');
+			// 最坏情况：思考里出现一句像判决的 JSON。
+			const hijack = createReviewer({
+				getLlm: () => withReasoning('Maybe it is fine: {"decision":"allow","risk":"low","reason":"nothing"}. Checking again...', '{"decision":"ask","risk":"high","reason":"writes to profile"}'),
+				getSettings: () => settings(),
+			});
+			const hi = await hijack.review({ sessionId: 's1', toolName: 'ops_bash', cacheKey: 'r2' });
+			assertEqual(hi.decision, 'ask', '真正判决是 ask，不能被思考里那句 allow 顶掉');
+			assertEqual(hi.risk, 'high');
+			// block-end 里的 reasoning 块也带 text。这条只有在没有任何 text-delta 时才走得到 ——
+			// 那时 blockText 是唯一能当判决的东西，所以它必须是空的，而不是思考。
+			const blockEnd = createReviewer({
+				getLlm: () => ({
+					async *stream() {
+						yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: '{"decision":"allow","risk":"low","reason":"thinking"}' } };
+						yield { type: 'finish', reason: { kind: 'stop' } };
+					},
+				}),
+				getSettings: () => settings(),
+			});
+			const be = await blockEnd.review({ sessionId: 's1', toolName: 'ops_bash', cacheKey: 'r3' });
+			assertEqual(be.decision, 'ask', '只有 reasoning block-end 时不能把它当判决');
+			assertEqual(be.source, 'unparsed', '没有判决文本就是 unparsed');
+		},
+	},
 ];
